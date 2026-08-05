@@ -1,19 +1,17 @@
 # Operon .NET SDK
 
-Modern .NET client (targeting **.NET 8**) for interacting with [Operon.Cloud](https://www.operon.cloud) services.
+.NET 8 client for Operon transaction, Workstream, signature, and session APIs.
 
 ## Installation
 
 ```bash
-dotnet add package Operon.Sdk --version 1.3.0
+dotnet add package Operon.Sdk --version 1.4.2
 ```
 
-## Quick Start
+## Client Credentials
 
 ```csharp
 using Operon.Sdk;
-using Operon.Sdk.Models;
-using System.Text.Json;
 
 var config = new OperonConfig(
     clientId: Environment.GetEnvironmentVariable("OPERON_CLIENT_ID")!,
@@ -22,88 +20,92 @@ var config = new OperonConfig(
 
 await using var client = new OperonClient(config);
 await client.InitAsync();
-
-var transaction = await client.SubmitTransactionAsync(new TransactionRequest
-{
-    CorrelationId = "corr-123",
-    InteractionId = "int-abc",
-    PayloadBytes = JsonSerializer.SerializeToUtf8Bytes(new { foo = "bar" }),
-    State = "Qualified",
-    ActorExternalId = "agent-12",
-    ActorExternalDisplayName = "Agent 12",
-    ActorExternalSource = "crm",
-    AssigneeExternalId = "owner-2",
-    AssigneeExternalDisplayName = "Owner Two",
-    AssigneeExternalSource = "crm"
-});
-
-Console.WriteLine($"Transaction {transaction.Id} status={transaction.Status} workstream={transaction.WorkstreamId}");
 ```
 
-The SDK hashes payload bytes locally (`SHA-256`) and submits only `payloadHash` to Operon.
-
-## Workstream APIs
-
-```csharp
-var workstream = await client.GetWorkstreamAsync();
-var interactions = await client.GetWorkstreamInteractionsAsync();
-var participants = await client.GetWorkstreamParticipantsAsync();
-```
-
-## Signature APIs
-
-```csharp
-var headers = await client.GenerateSignatureHeadersFromStringAsync(
-    payload: JsonSerializer.Serialize(new { demo = true }),
-    algorithm: "ES256"
-);
-
-var validation = await client.ValidateSignatureHeadersFromStringAsync(
-    payload: JsonSerializer.Serialize(new { demo = true }),
-    headers: headers
-);
-```
-
-## PAT and Session Helpers
-
-PAT-scoped operations are available via static helpers:
+## Injected Provider
 
 ```csharp
 using Operon.Sdk;
+using Operon.Sdk.Auth;
+using Operon.Sdk.Models;
 
-var signature = await PatHelpers.SignHashWithPatAsync(...);
-var txn = await PatHelpers.SubmitTransactionWithPatAsync(...);
-var ws = await PatHelpers.FetchWorkstreamAsync(...);
-var info = await SessionValidator.ValidateSessionAsync(...);
+var client = new OperonClient(
+    new OperonConfig(tokenProvider: new ServiceTokenProvider())
+);
+
+sealed class ServiceTokenProvider : ITokenProvider, IRefreshableTokenProvider
+{
+    public async Task<AccessToken> GetTokenAsync(CancellationToken cancellationToken)
+    {
+        var token = await TokenService.GetScopedTokenAsync(cancellationToken);
+        return new AccessToken
+        {
+            Value = token.Value,
+            ExpiresAt = token.ExpiresAt,
+            ParticipantDid = token.ParticipantDid,
+            WorkstreamId = token.WorkstreamId
+        };
+    }
+
+    public async Task<AccessToken> ForceRefreshAsync(CancellationToken cancellationToken)
+    {
+        var token = await TokenService.RefreshScopedTokenAsync(cancellationToken);
+        return new AccessToken { Value = token.Value, ExpiresAt = token.ExpiresAt };
+    }
+}
 ```
 
-Included helpers:
-- `PatHelpers.SignHashWithPatAsync`
-- `PatHelpers.SubmitTransactionWithPatAsync`
-- `PatHelpers.ValidateSignatureWithPatAsync`
-- `PatHelpers.FetchWorkstream*`
-- `SessionValidator.ValidateSessionAsync`
+Provider mode cannot include client ID, client secret, token URI, scope, or
+audience settings. Providers own token caching and refresh;
+`IRefreshableTokenProvider` is optional. For each `SubmitTransactionAsync` call,
+the SDK enriches interaction metadata, selects one operation token, and reuses
+it for managed signing and transaction creation.
 
-## Compatibility
+## State And Transaction Data
 
-`ChannelId` remains supported as a compatibility alias for `WorkstreamId` in token claims and transaction/reference models.
+```csharp
+using Operon.Sdk.Models;
+using System.Text.Json;
 
-## Build and Test
+var workstream = await client.GetWorkstreamAsync();
+var state = workstream.FindStateBySourceCode("READY_FOR_REVIEW")
+    ?? throw new InvalidOperationException("state mapping not configured");
+
+var transaction = await client.SubmitTransactionAsync(new TransactionRequest
+{
+    CorrelationId = "case-123",
+    InteractionId = "int-review",
+    StateId = state.Id,
+    StateLabel = state.Name,
+    ActiveTimeSeconds = 37,
+    PayloadBytes = JsonSerializer.SerializeToUtf8Bytes(new { caseId = "case-123" })
+});
+
+var catalog = await client.GetWorkstreamInteractionsAsync();
+var movements = catalog.Interactions.Where(
+    interaction => interaction.Type == InteractionTypes.Movement
+);
+```
+
+`sourceCode` belongs to Workstream configuration; submit the resolved `StateId`,
+not the source code. Active time must be non-negative. Payload bytes are hashed
+locally with SHA-256, and only `payloadHash` is sent over the transaction wire.
+Movement is an interaction type; route endpoint fields are not part of the shared
+SDK model.
+
+## Additional APIs
+
+- `GetWorkstreamInteractionsAsync` and `GetWorkstreamParticipantsAsync`
+- Signature generation and validation methods on `OperonClient`
+- `PatHelpers` signing, submission, validation, and Workstream methods
+- `SessionValidator.ValidateSessionAsync` and optional heartbeat configuration
+
+## Development
 
 ```bash
-cd dotnet
-dotnet restore
-DOTNET_ROLL_FORWARD=Major dotnet test ../operon-sdk.sln
+dotnet restore operon-sdk.sln
+DOTNET_ROLL_FORWARD=Major dotnet test operon-sdk.sln
+DOTNET_ROLL_FORWARD=Major dotnet pack dotnet/Operon.Sdk/Operon.Sdk.csproj --configuration Release
 ```
 
-## Project Layout
-
-```
-dotnet/
-├── Operon.Sdk/             # Core library (net8.0)
-└── Operon.Sdk.Tests/       # xUnit test suite
-```
-
-## License
-
-Apache-2.0 — see [LICENSE](../LICENSE).
+Licensed under Apache-2.0.

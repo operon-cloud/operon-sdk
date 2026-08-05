@@ -1,30 +1,30 @@
 # Operon Java SDK
 
-Enterprise-grade Java client for [Operon.Cloud](https://www.operon.cloud).
-Targets Java 17+ and is aligned with Go SDK `v1.3.0`.
+Java 17+ client for Operon transaction, Workstream, signature, and session APIs.
 
-## Install
+## Installation
+
+Maven:
 
 ```xml
 <dependency>
   <groupId>cloud.operon</groupId>
   <artifactId>operon-sdk</artifactId>
-  <version>1.3.0</version>
+  <version>1.4.2</version>
 </dependency>
 ```
 
-Gradle (Kotlin DSL):
+Gradle:
 
 ```kotlin
-dependencies {
-  implementation("cloud.operon:operon-sdk:1.3.0")
-}
+implementation("cloud.operon:operon-sdk:1.4.2")
 ```
 
-## Quick Start
+## Client Credentials
 
 ```java
-import cloud.operon.sdk.*;
+import cloud.operon.sdk.Config;
+import cloud.operon.sdk.OperonClient;
 
 Config config = Config.builder()
     .clientId(System.getenv("OPERON_CLIENT_ID"))
@@ -33,52 +33,87 @@ Config config = Config.builder()
 
 try (OperonClient client = new OperonClient(config)) {
     client.init();
-
-    TransactionRequest request = TransactionRequest.builder()
-        .correlationId("corr-123")
-        .interactionId("int-abc")
-        .payload("{\"foo\":\"bar\"}")
-        .build();
-
-    Transaction txn = client.submitTransaction(request);
-    System.out.println("transaction=" + txn.id());
 }
 ```
 
-Security note: payload bytes are hashed locally (SHA-256) and only `payloadHash` is sent.
-
-## API Surface
-
-- Transaction submit with self-sign or manual-sign
-- Full transaction parity fields (state, ROI compatibility fields, actor/assignee attribution)
-- Reference cache via `/v1/interactions` and `/v1/participants`
-- Workstream APIs:
-  - `getWorkstream`
-  - `getWorkstreamInteractions`
-  - `getWorkstreamParticipants`
-- Signature utilities:
-  - `generateSignatureHeaders`
-  - `validateSignatureHeaders`
-- PAT helpers (`PatHelpers`):
-  - `signHashWithPAT`, `submitTransactionWithPAT`, `validateSignatureWithPAT`
-  - `fetchWorkstream`, `fetchWorkstreamInteractions`, `fetchWorkstreamParticipants`
-- Session validation helper:
-  - `SessionValidator.validateSession`
-
-## Optional Heartbeat
+## Injected Provider
 
 ```java
-Config config = Config.builder()
-    .clientId("client")
-    .clientSecret("secret")
-    .sessionHeartbeatInterval(Duration.ofMinutes(2))
-    .build();
+import cloud.operon.sdk.Config;
+import cloud.operon.sdk.OperonClient;
+import cloud.operon.sdk.auth.Token;
+import cloud.operon.sdk.auth.TokenProvider;
+
+TokenProvider provider = new TokenProvider() {
+    @Override
+    public Token token() {
+        return tokenService.getScopedToken();
+    }
+
+    @Override
+    public Token forceRefresh() {
+        return tokenService.refreshScopedToken();
+    }
+};
+
+OperonClient client = new OperonClient(
+    Config.builder().tokenProvider(provider).build()
+);
 ```
 
-When enabled, the SDK pings `/v1/session/heartbeat` and forces token refresh on `401`.
+Provider mode cannot include client ID, client secret, token URL, scope, or
+audience settings. Providers own token caching and refresh; overriding
+`forceRefresh()` is optional. For each `submitTransaction` call, the SDK enriches
+interaction metadata, selects one operation token, and reuses it for managed
+signing and transaction creation.
 
-## Build and Test
+## State And Transaction Data
+
+```java
+import cloud.operon.sdk.InteractionTypes;
+import cloud.operon.sdk.TransactionRequest;
+
+var workstream = client.getWorkstream();
+var state = workstream.findStateBySourceCode("READY_FOR_REVIEW")
+    .orElseThrow(() -> new IllegalStateException("state mapping not configured"));
+
+var transaction = client.submitTransaction(
+    TransactionRequest.builder()
+        .correlationId("case-123")
+        .interactionId("int-review")
+        .stateId(state.id())
+        .stateLabel(state.name())
+        .activeTimeSeconds(37)
+        .payload("{\"caseId\":\"case-123\"}")
+        .build()
+);
+
+var movements = client.getWorkstreamInteractions().interactions().stream()
+    .filter(interaction -> InteractionTypes.MOVEMENT.equals(interaction.type()))
+    .toList();
+```
+
+`sourceCode` belongs to Workstream configuration; submit the resolved `stateId`,
+not the source code. Active time must be non-negative. Payload bytes are hashed
+locally with SHA-256, and only `payloadHash` is sent over the transaction wire.
+
+## Additional APIs
+
+- `getWorkstreamInteractions` and `getWorkstreamParticipants`
+- `generateSignatureHeaders` and `validateSignatureHeaders`
+- `PatHelpers` signing, submission, validation, and Workstream methods
+- `SessionValidator.validateSession` and optional heartbeat configuration
+
+## Development
 
 ```bash
-mvn -f java/pom.xml clean test
+cd java
+mvn clean test
+mvn -DskipTests package
 ```
+
+The `release` Maven profile attaches source and Javadoc jars, signs artifacts,
+and publishes through the Central Portal. It is not active during ordinary
+test/package commands and requires release-environment credentials.
+
+Licensed under Apache-2.0.

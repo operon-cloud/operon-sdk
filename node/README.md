@@ -1,19 +1,15 @@
 # Operon Node.js SDK
 
-Enterprise-ready JavaScript/TypeScript client for the [Operon.Cloud](https://www.operon.cloud) platform.
-
-## Compatibility
-
-- Node.js: 20.x or 22.x LTS
-- TypeScript: 5.8+
+TypeScript and JavaScript client for Operon transaction, Workstream, signature,
+and session APIs. Requires Node.js 20 or newer.
 
 ## Installation
 
 ```bash
-npm install @operoncloud/operon-sdk@1.3.0
+npm install @operoncloud/operon-sdk@1.4.2
 ```
 
-## Quick Start
+## Client Credentials
 
 ```ts
 import { OperonClient, createConfig } from '@operoncloud/operon-sdk';
@@ -26,66 +22,81 @@ const client = new OperonClient(
 );
 
 await client.init();
-
-const txn = await client.submitTransaction({
-  correlationId: 'lead-abc',
-  interactionId: 'int-123',
-  payload: { leadId: 'lead-abc' },
-  state: 'Qualified',
-  actorExternalId: 'agent-12',
-  actorExternalDisplayName: 'Agent 12',
-  actorExternalSource: 'crm',
-  assigneeExternalId: 'owner-2',
-  assigneeExternalDisplayName: 'Owner Two',
-  assigneeExternalSource: 'crm'
-});
-
-console.log(txn.id, txn.status, txn.workstreamId);
-await client.close();
 ```
 
-`payload` is hashed client-side (`SHA-256`) and only `payloadHash` is sent to Operon.
-
-## Workstream Data APIs
-
-```ts
-const workstream = await client.getWorkstream();
-const interactions = await client.getWorkstreamInteractions();
-const participants = await client.getWorkstreamParticipants();
-```
-
-## Signature APIs
-
-```ts
-const headers = await client.generateSignatureHeaders(JSON.stringify(body), 'ES256');
-
-const result = await client.validateSignatureHeaders(
-  JSON.stringify(body),
-  headers
-);
-```
-
-## PAT and Session Helpers
-
-The SDK includes PAT-only utilities when you already have a Personal Access Token.
+## Injected Provider
 
 ```ts
 import {
-  signHashWithPAT,
-  submitTransactionWithPAT,
-  fetchWorkstreamInteractions,
-  validateSignatureWithPAT,
-  validateSession
+  OperonClient,
+  createConfig,
+  type TokenProvider
 } from '@operoncloud/operon-sdk';
+
+const provider: TokenProvider = {
+  async token(signal) {
+    const token = await tokenService.getScopedToken({ signal });
+    return {
+      accessToken: token.value,
+      expiresAt: token.expiresAt,
+      participantDid: token.participantDid,
+      workstreamId: token.workstreamId
+    };
+  },
+  async forceRefresh(signal) {
+    const token = await tokenService.refreshScopedToken({ signal });
+    return { accessToken: token.value, expiresAt: token.expiresAt };
+  }
+};
+
+const client = new OperonClient(createConfig({ tokenProvider: provider }));
 ```
 
-These helpers match the Go/Python/Java v1.3.0 surface for signing, submission, workstream fetches, signature validation, and PAT session validation.
+Provider mode cannot include client ID, client secret, token URL, scope, or
+audience settings. The provider owns token caching and refresh; `forceRefresh`
+is optional. For each `submitTransaction` call, the SDK enriches interaction
+metadata, selects one operation token, and reuses it for managed signing and
+transaction creation.
 
-## Legacy Channel Compatibility
+## State And Transaction Data
 
-`channelId` is retained as a compatibility alias for `workstreamId` in request/response models and token claims.
+```ts
+import {
+  INTERACTION_TYPE_MOVEMENT,
+  findWorkstreamStateBySourceCode
+} from '@operoncloud/operon-sdk';
 
-## Scripts
+const workstream = await client.getWorkstream();
+const state = findWorkstreamStateBySourceCode(workstream, 'READY_FOR_REVIEW');
+if (!state) throw new Error('state mapping not configured');
+
+const transaction = await client.submitTransaction({
+  correlationId: 'case-123',
+  interactionId: 'int-review',
+  stateId: state.id,
+  stateLabel: state.name,
+  activeTimeSeconds: 37,
+  payload: { caseId: 'case-123' }
+});
+
+const catalog = await client.getWorkstreamInteractions();
+const movements = catalog.interactions.filter(
+  (interaction) => interaction.type === INTERACTION_TYPE_MOVEMENT
+);
+```
+
+`sourceCode` belongs to the Workstream catalog; submit the resolved `stateId`,
+not the source code. Active time must be non-negative. Payload values are hashed
+locally with SHA-256, and only `payloadHash` is sent over the transaction wire.
+
+## Additional APIs
+
+- `getWorkstreamInteractions` and `getWorkstreamParticipants`
+- `generateSignatureHeaders` and `validateSignatureHeaders`
+- PAT helpers such as `submitTransactionWithPAT` and `fetchWorkstream`
+- `validateSession` and optional session heartbeat configuration
+
+## Development
 
 ```bash
 npm run lint
@@ -93,6 +104,4 @@ npm test
 npm run build
 ```
 
-## License
-
-Apache-2.0 — see [LICENSE](../LICENSE).
+Licensed under Apache-2.0.

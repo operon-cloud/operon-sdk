@@ -6,9 +6,20 @@
     <LangVersion>12.0</LangVersion>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <WarningsAsErrors>CS8600;CS8602;CS8618</WarningsAsErrors>
-    <Version>1.3.0</Version>
+    <Version>1.4.2</Version>
+    <PackageId>Operon.Sdk</PackageId>
+    <Authors>Operon Cloud</Authors>
+    <Description>Official Operon SDK for .NET applications</Description>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://operon.cloud</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/operon-cloud/operon-sdk</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.Net.Http.Json" Version="8.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>

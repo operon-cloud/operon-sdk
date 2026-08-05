@@ -2,12 +2,36 @@
 
 All notable SDK changes are documented in this file.
 
-## Unreleased
+## v1.4.2 - 2026-08-05
 
-- Added `movement` interaction type constants for all SDK catalog/type consumers.
-- Exposed movement route fields on SDK interaction catalog and workstream interaction projections.
-- Added `activeTimeSeconds` / `active_time_seconds` transaction support across Go, Node, Python, Java, .NET, and Rust SDKs so callers can submit observed touch duration per transaction.
-- Added client-side validation that active time cannot be negative.
+### All SDKs
+
+- Added caller-injected token providers alongside complete client-credentials
+  configuration, with strict rejection of mixed auth settings.
+- Normalized provider tokens before use, including JWT metadata fallback,
+  explicit-value precedence, replacement of prior token context, and rejection
+  of blank bearer values.
+- Standardized transaction submission on one token selected after interaction
+  enrichment and reused for managed signing and transaction creation. Managed
+  signing now requires the current operation token to contain a participant DID.
+- Kept transaction payloads hash-only: SDKs compute SHA-256 locally and submit
+  only the resulting hash.
+- Added complete Workstream state catalog fields and helpers for ID, name,
+  upstream `sourceCode`, default state, and active states. Transactions continue
+  to carry resolved `stateId` values rather than Workstream source codes.
+- Added `activeTimeSeconds` / `active_time_seconds` transaction support with
+  client-side rejection of negative values, including direct-PAT submission.
+- Added the `movement` interaction type constant across catalog consumers.
+- Preserved structured API error details and corrected optional-field omission,
+  token-expiration fallback, token-scope catalog invalidation, provider rotation,
+  heartbeat refresh, timeout coverage, immediate first heartbeat behavior, and
+  malformed-URL handling where applicable to each runtime.
+
+### .NET SDK
+
+- Removed the .NET-only movement route projection fields `FromStateId`,
+  `FromStateLabel`, `ToStateId`, and `ToStateLabel`. Movement remains an
+  interaction type; route endpoints are not part of the shared SDK contract.
 
 ## v1.4.1 - 2026-07-02
 

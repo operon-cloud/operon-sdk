@@ -971,7 +971,7 @@ dependencies = [
 
 [[package]]
 name = "operon-sdk"
-version = "1.3.0"
+version = "1.4.2"
 dependencies = [
  "anyhow",
  "async-trait",
