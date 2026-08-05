@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::ops::Deref;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -9,9 +11,11 @@ use tokio::sync::{watch, Mutex as AsyncMutex, RwLock};
 use tokio::task::JoinHandle;
 use urlencoding::encode;
 
-use crate::auth::{AccessToken, ClientCredentialsTokenProvider};
+use crate::auth::{
+    normalize_access_token, AccessToken, ClientCredentialsTokenProvider, TokenProvider,
+};
 use crate::config::{ConfigError, OperonConfig};
-use crate::errors::OperonError;
+use crate::errors::{decode_api_error, OperonError};
 use crate::models::{
     build_key_id, canonical_signing_algorithm, hash_bytes, sanitize_operon_headers, trim_opt,
     InteractionSummary, InteractionsEnvelope, OperonHeaders, ParticipantSummary,
@@ -27,8 +31,10 @@ const INTERACTIONS_PATH: &str = "v1/interactions";
 const PARTICIPANTS_PATH: &str = "v1/participants";
 
 #[derive(Clone, Default)]
+#[allow(dead_code)]
 struct ClientContext {
     participant_did: Option<String>,
+    participant_name: Option<String>,
     workstream_id: Option<String>,
     customer_id: Option<String>,
     workspace_id: Option<String>,
@@ -44,13 +50,43 @@ struct ClientContext {
     authorized_party: Option<String>,
 }
 
+struct SelectedToken {
+    token: AccessToken,
+    generation: u64,
+}
+
+impl Deref for SelectedToken {
+    type Target = AccessToken;
+
+    fn deref(&self) -> &Self::Target {
+        &self.token
+    }
+}
+
+#[derive(Clone)]
+struct ReferenceCatalog {
+    interactions: Vec<InteractionSummary>,
+    participants: Vec<ParticipantSummary>,
+    workstream_id: Option<String>,
+    token_generation: u64,
+}
+
+impl ReferenceCatalog {
+    fn belongs_to(&self, token: &SelectedToken) -> bool {
+        match trim_opt(token.workstream_id.clone()) {
+            Some(workstream_id) => self.workstream_id.as_deref() == Some(workstream_id.as_str()),
+            None => self.workstream_id.is_none() && self.token_generation == token.generation,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct OperonClient {
     config: OperonConfig,
     http: Client,
-    token_provider: Arc<ClientCredentialsTokenProvider>,
-    interactions: Arc<RwLock<Option<Vec<InteractionSummary>>>>,
-    participants: Arc<RwLock<Option<Vec<ParticipantSummary>>>>,
+    token_provider: Arc<dyn TokenProvider>,
+    reference_catalog: Arc<RwLock<Option<ReferenceCatalog>>>,
+    token_generation: Arc<AtomicU64>,
     context: Arc<RwLock<ClientContext>>,
     reference_lock: Arc<AsyncMutex<()>>,
     heartbeat_tx: watch::Sender<bool>,
@@ -63,15 +99,23 @@ impl OperonClient {
             .timeout(config.http_timeout)
             .build()
             .map_err(OperonError::Transport)?;
-        let provider = ClientCredentialsTokenProvider::new(config.clone(), http.clone());
+        let provider: Arc<dyn TokenProvider> = if let Some(provider) = config.token_provider.clone()
+        {
+            provider
+        } else {
+            Arc::new(ClientCredentialsTokenProvider::new(
+                config.clone(),
+                http.clone(),
+            )?)
+        };
         let (tx, _rx) = watch::channel(false);
 
         Ok(Self {
             config,
             http,
-            token_provider: Arc::new(provider),
-            interactions: Arc::new(RwLock::new(None)),
-            participants: Arc::new(RwLock::new(None)),
+            token_provider: provider,
+            reference_catalog: Arc::new(RwLock::new(None)),
+            token_generation: Arc::new(AtomicU64::new(0)),
             context: Arc::new(RwLock::new(ClientContext::default())),
             reference_lock: Arc::new(AsyncMutex::new(())),
             heartbeat_tx: tx,
@@ -97,19 +141,22 @@ impl OperonClient {
         &self,
         mut request: TransactionRequest,
     ) -> Result<Transaction, OperonError> {
+        request.validate_preflight()?;
         self.init().await?;
 
         request.normalize_aliases();
 
-        let token = self.token_with_context().await?;
-        self.populate_interaction_fields(&mut request, &token)
+        let enrichment_token = self.token_with_context().await?;
+        self.populate_interaction_fields(&mut request, &enrichment_token)
             .await?;
+
+        let operation_token = self.token_with_context().await?;
 
         let payload = request.resolve_payload()?;
         request.payload_hash = Some(payload.payload_hash.clone());
 
         let signature = self
-            .resolve_signature(&request, &payload.payload_hash, &token)
+            .resolve_signature(&request, &payload.payload_hash, &operation_token)
             .await?;
         request.signature = Some(signature.clone());
         request.normalize_aliases();
@@ -122,13 +169,16 @@ impl OperonClient {
             .authorized_json_request(
                 Method::POST,
                 TRANSACTION_PATH,
-                &token.value,
+                &operation_token.value,
                 Some(&submission),
             )
             .await?;
 
         if !response.status().is_success() {
-            return Err(decode_error(response.status(), response.text().await.ok()));
+            return Err(decode_api_error(
+                response.status(),
+                response.text().await.ok(),
+            ));
         }
 
         let mut transaction = response
@@ -142,19 +192,13 @@ impl OperonClient {
     pub async fn interactions(&self) -> Result<Vec<InteractionSummary>, OperonError> {
         self.init().await?;
         let token = self.token_with_context().await?;
-        self.ensure_reference_data(&token).await?;
-
-        let data = self.interactions.read().await;
-        Ok(data.clone().unwrap_or_default())
+        Ok(self.reference_catalog_for(&token).await?.interactions)
     }
 
     pub async fn participants(&self) -> Result<Vec<ParticipantSummary>, OperonError> {
         self.init().await?;
         let token = self.token_with_context().await?;
-        self.ensure_reference_data(&token).await?;
-
-        let data = self.participants.read().await;
-        Ok(data.clone().unwrap_or_default())
+        Ok(self.reference_catalog_for(&token).await?.participants)
     }
 
     pub async fn get_workstream(
@@ -171,7 +215,10 @@ impl OperonClient {
             .await?;
 
         if !response.status().is_success() {
-            return Err(decode_error(response.status(), response.text().await.ok()));
+            return Err(decode_api_error(
+                response.status(),
+                response.text().await.ok(),
+            ));
         }
 
         response
@@ -198,7 +245,10 @@ impl OperonClient {
             .await?;
 
         if !response.status().is_success() {
-            return Err(decode_error(response.status(), response.text().await.ok()));
+            return Err(decode_api_error(
+                response.status(),
+                response.text().await.ok(),
+            ));
         }
 
         let mut payload = response
@@ -227,7 +277,10 @@ impl OperonClient {
             .await?;
 
         if !response.status().is_success() {
-            return Err(decode_error(response.status(), response.text().await.ok()));
+            return Err(decode_api_error(
+                response.status(),
+                response.text().await.ok(),
+            ));
         }
 
         let mut payload = response
@@ -271,7 +324,7 @@ impl OperonClient {
 
         let payload_hash = hash_bytes(payload);
         let token = self.token_with_context().await?;
-        let did = self.cached_participant_did().await.ok_or_else(|| {
+        let did = trim_opt(token.participant_did.clone()).ok_or_else(|| {
             OperonError::validation("participant DID unavailable on access token")
         })?;
 
@@ -350,7 +403,10 @@ impl OperonClient {
             .await?;
 
         if !response.status().is_success() {
-            return Err(decode_error(response.status(), response.text().await.ok()));
+            return Err(decode_api_error(
+                response.status(),
+                response.text().await.ok(),
+            ));
         }
 
         response
@@ -393,7 +449,7 @@ impl OperonClient {
     async fn populate_interaction_fields(
         &self,
         request: &mut TransactionRequest,
-        token: &AccessToken,
+        token: &SelectedToken,
     ) -> Result<(), OperonError> {
         if trim_opt(request.workstream_id.clone()).is_none() {
             let cached_workstream = self.cached_workstream_id().await;
@@ -413,19 +469,13 @@ impl OperonClient {
             return Ok(());
         }
 
-        self.ensure_reference_data(token).await?;
-
         let interaction_id = request.interaction_id.trim().to_string();
-        let mut interaction = self.find_interaction(&interaction_id).await;
-
-        if interaction.is_none() {
-            self.reload_reference_data(token).await?;
-            interaction = self.find_interaction(&interaction_id).await;
-        }
-
-        let interaction = interaction.ok_or_else(|| {
-            OperonError::validation(format!("interaction {interaction_id} not found"))
-        })?;
+        let interaction = self
+            .interaction_for(token, &interaction_id)
+            .await?
+            .ok_or_else(|| {
+                OperonError::validation(format!("interaction {interaction_id} not found"))
+            })?;
 
         if trim_opt(request.workstream_id.clone()).is_none() {
             let cached_workstream = self.cached_workstream_id().await;
@@ -488,6 +538,10 @@ impl OperonClient {
             ));
         }
 
+        let participant_did = trim_opt(token.participant_did.clone()).ok_or_else(|| {
+            OperonError::validation("participant DID unavailable on access token")
+        })?;
+
         let mut signed = self
             .sign_payload_hash(
                 &token.value,
@@ -498,7 +552,7 @@ impl OperonClient {
 
         if trim_opt(signed.key_id.clone()).is_none() {
             signed.key_id = trim_opt(request.source_did.clone())
-                .or_else(|| trim_opt(token.participant_did.clone()))
+                .or(Some(participant_did))
                 .map(|did| build_key_id(&did));
         }
 
@@ -530,7 +584,10 @@ impl OperonClient {
             .await?;
 
         if !response.status().is_success() {
-            return Err(decode_error(response.status(), response.text().await.ok()));
+            return Err(decode_api_error(
+                response.status(),
+                response.text().await.ok(),
+            ));
         }
 
         let payload = response
@@ -542,25 +599,49 @@ impl OperonClient {
             .ok_or_else(|| OperonError::validation("self sign response missing signature"))
     }
 
-    async fn ensure_reference_data(&self, token: &AccessToken) -> Result<(), OperonError> {
-        let loaded =
-            self.interactions.read().await.is_some() && self.participants.read().await.is_some();
-        if loaded {
-            return Ok(());
+    async fn reference_catalog_for(
+        &self,
+        token: &SelectedToken,
+    ) -> Result<ReferenceCatalog, OperonError> {
+        let _guard = self.reference_lock.lock().await;
+        if !self.reference_data_loaded_for(token).await {
+            self.load_reference_data(token).await?;
         }
-
-        self.reload_reference_data(token).await
+        self.reference_catalog
+            .read()
+            .await
+            .clone()
+            .ok_or_else(|| OperonError::validation("reference catalog unavailable"))
     }
 
-    async fn reload_reference_data(&self, token: &AccessToken) -> Result<(), OperonError> {
-        let _guard = self.reference_lock.lock().await;
+    async fn reference_data_loaded_for(&self, token: &SelectedToken) -> bool {
+        self.reference_catalog
+            .read()
+            .await
+            .as_ref()
+            .is_some_and(|catalog| catalog.belongs_to(token))
+    }
 
-        let loaded =
-            self.interactions.read().await.is_some() && self.participants.read().await.is_some();
-        if loaded {
-            return Ok(());
+    async fn interaction_for(
+        &self,
+        token: &SelectedToken,
+        interaction_id: &str,
+    ) -> Result<Option<InteractionSummary>, OperonError> {
+        let _guard = self.reference_lock.lock().await;
+        if !self.reference_data_loaded_for(token).await {
+            self.load_reference_data(token).await?;
         }
 
+        let interaction = self.find_interaction_for(token, interaction_id).await;
+        if interaction.is_some() {
+            return Ok(interaction);
+        }
+
+        self.load_reference_data(token).await?;
+        Ok(self.find_interaction_for(token, interaction_id).await)
+    }
+
+    async fn load_reference_data(&self, token: &SelectedToken) -> Result<(), OperonError> {
         let interactions = self.fetch_interactions(&token.value).await?;
         let participants = self.fetch_participants(&token.value).await?;
 
@@ -586,8 +667,12 @@ impl OperonClient {
             interaction.normalize_aliases();
         }
 
-        *self.interactions.write().await = Some(hydrated);
-        *self.participants.write().await = Some(participants);
+        *self.reference_catalog.write().await = Some(ReferenceCatalog {
+            interactions: hydrated,
+            participants,
+            workstream_id: trim_opt(token.workstream_id.clone()),
+            token_generation: token.generation,
+        });
         Ok(())
     }
 
@@ -600,7 +685,10 @@ impl OperonClient {
             .await?;
 
         if !response.status().is_success() {
-            return Err(decode_error(response.status(), response.text().await.ok()));
+            return Err(decode_api_error(
+                response.status(),
+                response.text().await.ok(),
+            ));
         }
 
         let mut payload = response
@@ -624,7 +712,10 @@ impl OperonClient {
             .await?;
 
         if !response.status().is_success() {
-            return Err(decode_error(response.status(), response.text().await.ok()));
+            return Err(decode_api_error(
+                response.status(),
+                response.text().await.ok(),
+            ));
         }
 
         let mut payload = response
@@ -643,59 +734,49 @@ impl OperonClient {
         Ok(payload.data)
     }
 
-    async fn find_interaction(&self, interaction_id: &str) -> Option<InteractionSummary> {
-        self.interactions.read().await.as_ref().and_then(|entries| {
-            entries
-                .iter()
-                .find(|entry| entry.id == interaction_id)
-                .cloned()
-        })
+    async fn find_interaction_for(
+        &self,
+        token: &SelectedToken,
+        interaction_id: &str,
+    ) -> Option<InteractionSummary> {
+        self.reference_catalog
+            .read()
+            .await
+            .as_ref()
+            .filter(|catalog| catalog.belongs_to(token))
+            .and_then(|catalog| {
+                catalog
+                    .interactions
+                    .iter()
+                    .find(|entry| entry.id == interaction_id)
+                    .cloned()
+            })
     }
 
-    async fn token_with_context(&self) -> Result<AccessToken, OperonError> {
-        let token = self.token_provider.token().await?;
+    async fn token_with_context(&self) -> Result<SelectedToken, OperonError> {
+        let token = normalize_access_token(self.token_provider.token().await?)?;
+        let generation = self.token_generation.fetch_add(1, Ordering::Relaxed) + 1;
         {
             let mut context = self.context.write().await;
-            if let Some(participant_did) = trim_opt(token.participant_did.clone()) {
-                context.participant_did = Some(participant_did);
-            }
-            if let Some(workstream_id) = trim_opt(token.workstream_id.clone()) {
-                context.workstream_id = Some(workstream_id);
-            }
-            if let Some(customer_id) = trim_opt(token.customer_id.clone()) {
-                context.customer_id = Some(customer_id);
-            }
-            if let Some(workspace_id) = trim_opt(token.workspace_id.clone()) {
-                context.workspace_id = Some(workspace_id);
-            }
-            if let Some(email) = trim_opt(token.email.clone()) {
-                context.email = Some(email);
-            }
-            if let Some(name) = trim_opt(token.name.clone()) {
-                context.name = Some(name);
-            }
-            context.tenant_ids = token.tenant_ids.clone();
-            context.roles = token.roles.clone();
-            if let Some(member_id) = trim_opt(token.member_id.clone()) {
-                context.member_id = Some(member_id);
-            }
-            if let Some(session_id) = trim_opt(token.session_id.clone()) {
-                context.session_id = Some(session_id);
-            }
-            if let Some(org_id) = trim_opt(token.org_id.clone()) {
-                context.org_id = Some(org_id);
-            }
-            if let Some(participant_id) = trim_opt(token.participant_id.clone()) {
-                context.participant_id = Some(participant_id);
-            }
-            if let Some(client_id) = trim_opt(token.client_id.clone()) {
-                context.client_id = Some(client_id);
-            }
-            if let Some(authorized_party) = trim_opt(token.authorized_party.clone()) {
-                context.authorized_party = Some(authorized_party);
-            }
+            *context = ClientContext {
+                participant_did: trim_opt(token.participant_did.clone()),
+                participant_name: trim_opt(token.participant_name.clone()),
+                workstream_id: trim_opt(token.workstream_id.clone()),
+                customer_id: trim_opt(token.customer_id.clone()),
+                workspace_id: trim_opt(token.workspace_id.clone()),
+                email: trim_opt(token.email.clone()),
+                name: trim_opt(token.name.clone()),
+                tenant_ids: token.tenant_ids.clone().unwrap_or_default(),
+                roles: token.roles.clone().unwrap_or_default(),
+                member_id: trim_opt(token.member_id.clone()),
+                session_id: trim_opt(token.session_id.clone()),
+                org_id: trim_opt(token.org_id.clone()),
+                participant_id: trim_opt(token.participant_id.clone()),
+                client_id: trim_opt(token.client_id.clone()),
+                authorized_party: trim_opt(token.authorized_party.clone()),
+            };
         }
-        Ok(token)
+        Ok(SelectedToken { token, generation })
     }
 
     async fn cached_participant_did(&self) -> Option<String> {
@@ -781,6 +862,10 @@ impl OperonClient {
         let provider = self.token_provider.clone();
 
         *guard = Some(tokio::spawn(async move {
+            if let Err(error) = heartbeat_once(&client, provider.as_ref(), &url, timeout).await {
+                eprintln!("[operon-sdk] heartbeat error: {error}");
+            }
+
             loop {
                 tokio::select! {
                     _ = rx.changed() => {
@@ -789,7 +874,9 @@ impl OperonClient {
                         }
                     }
                     _ = tokio::time::sleep(interval) => {
-                        if let Err(error) = heartbeat_once(&client, &provider, &url, timeout).await {
+                        if let Err(error) =
+                            heartbeat_once(&client, provider.as_ref(), &url, timeout).await
+                        {
                             eprintln!("[operon-sdk] heartbeat error: {error}");
                         }
                     }
@@ -810,56 +897,99 @@ impl Drop for OperonClient {
 
 async fn heartbeat_once(
     client: &Client,
-    provider: &ClientCredentialsTokenProvider,
+    provider: &dyn TokenProvider,
     url: &Url,
     timeout: Duration,
 ) -> Result<(), OperonError> {
-    let token = provider.token().await?;
-    let response = client
-        .get(url.clone())
-        .bearer_auth(&token.value)
-        .timeout(timeout)
-        .send()
-        .await
-        .map_err(OperonError::Transport)?;
+    tokio::time::timeout(timeout, async {
+        let token = normalize_access_token(provider.token().await?)?;
+        let response = client
+            .get(url.clone())
+            .bearer_auth(&token.value)
+            .send()
+            .await
+            .map_err(OperonError::Transport)?;
 
-    if response.status() == StatusCode::UNAUTHORIZED {
-        provider.force_refresh().await?;
-    }
-
-    Ok(())
-}
-
-fn decode_error(status: StatusCode, body: Option<String>) -> OperonError {
-    if let Some(body) = body {
-        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) {
-            let message = json
-                .get("message")
-                .and_then(|value| value.as_str())
-                .unwrap_or(status.as_str())
-                .to_string();
-            let code = json
-                .get("code")
-                .and_then(|value| value.as_str())
-                .map(|value| value.to_string());
-
-            return OperonError::Api {
-                status,
-                code,
-                message,
-            };
+        if response.status() == StatusCode::UNAUTHORIZED {
+            normalize_access_token(provider.force_refresh().await?)?;
         }
 
-        return OperonError::Api {
-            status,
-            code: None,
-            message: body,
-        };
+        Ok(())
+    })
+    .await
+    .map_err(|_| {
+        OperonError::Other(anyhow::anyhow!(
+            "heartbeat timed out after {} ms",
+            timeout.as_millis()
+        ))
+    })?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    struct BlankRefreshProvider;
+
+    fn heartbeat_token(value: &str) -> AccessToken {
+        AccessToken {
+            value: value.to_string(),
+            expires_at: None,
+            participant_did: None,
+            participant_name: None,
+            workstream_id: None,
+            channel_id: None,
+            customer_id: None,
+            workspace_id: None,
+            email: None,
+            name: None,
+            tenant_ids: None,
+            roles: None,
+            member_id: None,
+            session_id: None,
+            org_id: None,
+            participant_id: None,
+            client_id: None,
+            authorized_party: None,
+            exp: None,
+        }
     }
 
-    OperonError::Api {
-        status,
-        code: None,
-        message: status.as_str().to_string(),
+    #[async_trait]
+    impl TokenProvider for BlankRefreshProvider {
+        async fn token(&self) -> Result<AccessToken, OperonError> {
+            Ok(heartbeat_token("heartbeat-token"))
+        }
+
+        async fn force_refresh(&self) -> Result<AccessToken, OperonError> {
+            Ok(heartbeat_token("  "))
+        }
+    }
+
+    #[tokio::test]
+    async fn heartbeat_rejects_blank_refresh_result() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/heartbeat"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+
+        let error = heartbeat_once(
+            &Client::new(),
+            &BlankRefreshProvider,
+            &format!("{}/heartbeat", server.uri()).parse().unwrap(),
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap_err();
+
+        assert!(matches!(
+            error,
+            OperonError::Validation(message) if message.contains("empty access token")
+        ));
     }
 }

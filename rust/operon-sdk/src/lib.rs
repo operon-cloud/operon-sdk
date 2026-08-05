@@ -6,6 +6,7 @@ pub mod models;
 pub mod pat;
 pub mod session;
 
+pub use crate::auth::{normalize_access_token, AccessToken, TokenProvider};
 pub use crate::client::OperonClient;
 pub use crate::config::OperonConfig;
 pub use crate::errors::OperonError;

@@ -564,7 +564,18 @@ impl TransactionRequest {
         }
     }
 
+    pub(crate) fn validate_preflight(&self) -> Result<(), OperonError> {
+        if self.active_time_seconds.unwrap_or(0) < 0 {
+            return Err(OperonError::validation(
+                "ActiveTimeSeconds cannot be negative",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn validate_for_submit(&self) -> Result<(), OperonError> {
+        self.validate_preflight()?;
+
         let correlation = self.correlation_id.trim();
         if correlation.is_empty() {
             return Err(OperonError::validation("CorrelationID is required"));
@@ -633,12 +644,6 @@ impl TransactionRequest {
         if self.roi_time_saving.unwrap_or(0) < 0 {
             return Err(OperonError::validation("ROITimeSaving cannot be negative"));
         }
-        if self.active_time_seconds.unwrap_or(0) < 0 {
-            return Err(OperonError::validation(
-                "ActiveTimeSeconds cannot be negative",
-            ));
-        }
-
         if trim_opt(self.actor_external_source.clone()).is_none()
             && (trim_opt(self.actor_external_id.clone()).is_some()
                 || trim_opt(self.actor_external_display_name.clone()).is_some())
@@ -827,12 +832,22 @@ pub struct SignatureValidationResult {
     pub key_id: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WorkstreamState {
     pub id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
+    #[serde(
+        rename = "sourceCode",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub source_code: Option<String>,
+    #[serde(rename = "slaClockStart", default)]
+    pub sla_clock_start: bool,
+    #[serde(rename = "slaClockStop", default)]
+    pub sla_clock_stop: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -896,6 +911,54 @@ pub struct Workstream {
         skip_serializing_if = "Option::is_none"
     )]
     pub hcs_live_topic_id: Option<String>,
+}
+
+impl Workstream {
+    pub fn find_state(&self, id: &str) -> Option<&WorkstreamState> {
+        self.find_by(id, |state| &state.id)
+    }
+
+    pub fn find_state_by_name(&self, name: &str) -> Option<&WorkstreamState> {
+        self.find_by(name, |state| &state.name)
+    }
+
+    pub fn find_state_by_source_code(&self, source_code: &str) -> Option<&WorkstreamState> {
+        self.find_by(source_code, |state| {
+            state.source_code.as_deref().unwrap_or("")
+        })
+    }
+
+    pub fn default_state(&self) -> Option<&WorkstreamState> {
+        self.default_state_id
+            .as_deref()
+            .and_then(|id| self.find_state(id))
+    }
+
+    pub fn active_states(&self) -> Vec<WorkstreamState> {
+        self.states
+            .iter()
+            .filter(|state| normalized(state.status.as_deref().unwrap_or("")) == "active")
+            .cloned()
+            .collect()
+    }
+
+    fn find_by<'a, F>(&'a self, value: &str, selector: F) -> Option<&'a WorkstreamState>
+    where
+        F: Fn(&WorkstreamState) -> &str,
+    {
+        let needle = normalized(value);
+        (!needle.is_empty())
+            .then(|| {
+                self.states
+                    .iter()
+                    .find(|state| normalized(selector(state)) == needle)
+            })
+            .flatten()
+    }
+}
+
+fn normalized(value: &str) -> String {
+    value.trim().to_lowercase()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

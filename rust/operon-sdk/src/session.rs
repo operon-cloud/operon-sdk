@@ -2,12 +2,12 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeZone, Utc};
-use reqwest::{Client, Method, StatusCode, Url};
+use reqwest::{Client, Method, Url};
 use serde::Deserialize;
 
 use crate::auth::decode_token_claims;
 use crate::config::{DEFAULT_BASE_URL, DEFAULT_TIMEOUT};
-use crate::errors::OperonError;
+use crate::errors::{decode_api_error, OperonError};
 use crate::models::SessionInfo;
 
 #[derive(Debug, Clone, Default)]
@@ -47,7 +47,10 @@ pub async fn validate_session(
         .map_err(OperonError::Transport)?;
 
     if !response.status().is_success() {
-        return Err(decode_error(response.status(), response.text().await.ok()));
+        return Err(decode_api_error(
+            response.status(),
+            response.text().await.ok(),
+        ));
     }
 
     #[derive(Debug, Deserialize)]
@@ -155,38 +158,4 @@ fn trim_opt(value: Option<String>) -> Option<String> {
             Some(trimmed.to_string())
         }
     })
-}
-
-fn decode_error(status: StatusCode, body: Option<String>) -> OperonError {
-    if let Some(body) = body {
-        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) {
-            let message = json
-                .get("message")
-                .and_then(|value| value.as_str())
-                .unwrap_or(status.as_str())
-                .to_string();
-            let code = json
-                .get("code")
-                .and_then(|value| value.as_str())
-                .map(|value| value.to_string());
-
-            return OperonError::Api {
-                status,
-                code,
-                message,
-            };
-        }
-
-        return OperonError::Api {
-            status,
-            code: None,
-            message: body,
-        };
-    }
-
-    OperonError::Api {
-        status,
-        code: None,
-        message: status.as_str().to_string(),
-    }
 }

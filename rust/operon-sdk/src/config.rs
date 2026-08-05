@@ -1,8 +1,11 @@
+use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::Url;
 use thiserror::Error;
 
+use crate::auth::TokenProvider;
 use crate::models::{canonical_signing_algorithm, ALGORITHM_EDDSA};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.operon.cloud/client-api/";
@@ -11,12 +14,13 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const DEFAULT_TOKEN_LEEWAY: Duration = Duration::from_secs(30);
 pub const DEFAULT_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(10);
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct OperonConfig {
     pub base_url: Url,
-    pub token_url: Url,
-    pub client_id: String,
-    pub client_secret: String,
+    pub token_url: Option<Url>,
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+    pub token_provider: Option<Arc<dyn TokenProvider>>,
     pub scope: Option<String>,
     pub audience: Vec<String>,
     pub http_timeout: Duration,
@@ -28,37 +32,64 @@ pub struct OperonConfig {
     pub session_heartbeat_url: Option<Url>,
 }
 
+impl fmt::Debug for OperonConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("OperonConfig")
+            .field("base_url", &self.base_url)
+            .field("token_url", &self.token_url)
+            .field("client_id", &self.client_id)
+            .field("client_secret_present", &self.client_secret.is_some())
+            .field("token_provider_present", &self.token_provider.is_some())
+            .field("scope", &self.scope)
+            .field("audience", &self.audience)
+            .field("http_timeout", &self.http_timeout)
+            .field("token_leeway", &self.token_leeway)
+            .field("disable_self_sign", &self.disable_self_sign)
+            .field("signing_algorithm", &self.signing_algorithm)
+            .field(
+                "session_heartbeat_interval",
+                &self.session_heartbeat_interval,
+            )
+            .field("session_heartbeat_timeout", &self.session_heartbeat_timeout)
+            .field("session_heartbeat_url", &self.session_heartbeat_url)
+            .finish()
+    }
+}
+
 impl OperonConfig {
     pub fn builder() -> OperonConfigBuilder {
         OperonConfigBuilder::default()
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct OperonConfigBuilder {
-    base_url: Option<Url>,
-    token_url: Option<Url>,
+    base_url: Option<String>,
+    token_url: Option<String>,
     client_id: Option<String>,
     client_secret: Option<String>,
+    token_provider: Option<Arc<dyn TokenProvider>>,
     scope: Option<String>,
     audience: Vec<String>,
+    audience_configured: bool,
     http_timeout: Option<Duration>,
     token_leeway: Option<Duration>,
     disable_self_sign: bool,
     signing_algorithm: Option<String>,
     session_heartbeat_interval: Option<Duration>,
     session_heartbeat_timeout: Option<Duration>,
-    session_heartbeat_url: Option<Url>,
+    session_heartbeat_url: Option<String>,
 }
 
 impl OperonConfigBuilder {
     pub fn base_url(mut self, value: impl AsRef<str>) -> Self {
-        self.base_url = Some(normalise_url(value));
+        self.base_url = Some(value.as_ref().to_string());
         self
     }
 
     pub fn token_url(mut self, value: impl AsRef<str>) -> Self {
-        self.token_url = Some(url(value));
+        self.token_url = Some(value.as_ref().to_string());
         self
     }
 
@@ -72,13 +103,13 @@ impl OperonConfigBuilder {
         self
     }
 
+    pub fn token_provider(mut self, value: Arc<dyn TokenProvider>) -> Self {
+        self.token_provider = Some(value);
+        self
+    }
+
     pub fn scope(mut self, value: impl Into<String>) -> Self {
-        let scope = value.into();
-        if scope.trim().is_empty() {
-            self.scope = None;
-        } else {
-            self.scope = Some(scope.trim().to_owned());
-        }
+        self.scope = Some(value.into());
         self
     }
 
@@ -87,9 +118,11 @@ impl OperonConfigBuilder {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
+        let values = values.into_iter().map(Into::into).collect::<Vec<String>>();
+        self.audience_configured = !values.is_empty();
         self.audience = values
             .into_iter()
-            .map(|entry| entry.into().trim().to_owned())
+            .map(|entry| entry.trim().to_owned())
             .filter(|entry| !entry.is_empty())
             .collect();
         self
@@ -126,36 +159,46 @@ impl OperonConfigBuilder {
     }
 
     pub fn session_heartbeat_url(mut self, value: impl AsRef<str>) -> Self {
-        self.session_heartbeat_url = Some(url(value));
+        self.session_heartbeat_url = Some(value.as_ref().to_string());
         self
     }
 
     pub fn build(self) -> Result<OperonConfig, ConfigError> {
-        let client_id = self
-            .client_id
-            .ok_or(ConfigError::MissingField("client_id"))?
-            .trim()
-            .to_string();
-        if client_id.is_empty() {
-            return Err(ConfigError::MissingField("client_id"));
-        }
+        let base_url = parse_base_url(self.base_url.as_deref().unwrap_or(DEFAULT_BASE_URL))?;
+        let explicit_heartbeat_url = self
+            .session_heartbeat_url
+            .as_deref()
+            .map(|value| parse_url("session_heartbeat_url", value))
+            .transpose()?;
 
-        let client_secret = self
-            .client_secret
-            .ok_or(ConfigError::MissingField("client_secret"))?
-            .trim()
-            .to_string();
-        if client_secret.is_empty() {
-            return Err(ConfigError::MissingField("client_secret"));
-        }
-
-        let base_url = self
-            .base_url
-            .unwrap_or_else(|| normalise_url(DEFAULT_BASE_URL));
-        let token_url = self.token_url.unwrap_or_else(|| url(DEFAULT_TOKEN_URL));
-
-        let http_timeout = self.http_timeout.unwrap_or(DEFAULT_TIMEOUT);
-        let token_leeway = self.token_leeway.unwrap_or(DEFAULT_TOKEN_LEEWAY);
+        let (token_url, client_id, client_secret, token_provider, scope, audience) =
+            if let Some(provider) = self.token_provider {
+                if self.client_id.is_some()
+                    || self.client_secret.is_some()
+                    || self.token_url.is_some()
+                    || self.scope.is_some()
+                    || self.audience_configured
+                {
+                    return Err(ConfigError::MixedAuthentication);
+                }
+                (None, None, None, Some(provider), None, Vec::new())
+            } else {
+                let client_id = required_value(self.client_id, "client_id")?;
+                let client_secret = required_value(self.client_secret, "client_secret")?;
+                let token_url = parse_url(
+                    "token_url",
+                    self.token_url.as_deref().unwrap_or(DEFAULT_TOKEN_URL),
+                )?;
+                let scope = self.scope.and_then(trim_opt);
+                (
+                    Some(token_url),
+                    Some(client_id),
+                    Some(client_secret),
+                    None,
+                    scope,
+                    self.audience,
+                )
+            };
 
         let algorithm = self
             .signing_algorithm
@@ -167,12 +210,11 @@ impl OperonConfigBuilder {
         let heartbeat_interval = self
             .session_heartbeat_interval
             .unwrap_or(Duration::from_secs(0));
-
         let (heartbeat_timeout, heartbeat_url) = if heartbeat_interval > Duration::from_secs(0) {
             let timeout = self
                 .session_heartbeat_timeout
                 .unwrap_or(DEFAULT_HEARTBEAT_TIMEOUT);
-            let url = self.session_heartbeat_url.unwrap_or_else(|| {
+            let url = explicit_heartbeat_url.unwrap_or_else(|| {
                 let mut built = base_url.clone();
                 built.set_path("v1/session/heartbeat");
                 built
@@ -187,10 +229,11 @@ impl OperonConfigBuilder {
             token_url,
             client_id,
             client_secret,
-            scope: self.scope,
-            audience: self.audience,
-            http_timeout,
-            token_leeway,
+            token_provider,
+            scope,
+            audience,
+            http_timeout: self.http_timeout.unwrap_or(DEFAULT_TIMEOUT),
+            token_leeway: self.token_leeway.unwrap_or(DEFAULT_TOKEN_LEEWAY),
             disable_self_sign: self.disable_self_sign,
             signing_algorithm,
             session_heartbeat_interval: heartbeat_interval,
@@ -204,18 +247,43 @@ impl OperonConfigBuilder {
 pub enum ConfigError {
     #[error("missing field: {0}")]
     MissingField(&'static str),
+    #[error("invalid {field} URL {value}: {source}")]
+    InvalidUrl {
+        field: &'static str,
+        value: String,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    #[error("token provider cannot be used with client credential settings")]
+    MixedAuthentication,
     #[error("unsupported signing algorithm {0}")]
     UnsupportedSigningAlgorithm(String),
 }
 
-fn normalise_url(value: impl AsRef<str>) -> Url {
-    let mut parsed = url(value);
+fn required_value(value: Option<String>, field: &'static str) -> Result<String, ConfigError> {
+    value
+        .and_then(trim_opt)
+        .ok_or(ConfigError::MissingField(field))
+}
+
+fn parse_base_url(value: &str) -> Result<Url, ConfigError> {
+    let mut parsed = parse_url("base_url", value)?;
     if !parsed.as_str().ends_with('/') {
         parsed.set_path(&format!("{}/", parsed.path()));
     }
-    parsed
+    Ok(parsed)
 }
 
-fn url(value: impl AsRef<str>) -> Url {
-    Url::parse(value.as_ref()).expect("invalid URL")
+fn parse_url(field: &'static str, value: &str) -> Result<Url, ConfigError> {
+    let trimmed = value.trim();
+    Url::parse(trimmed).map_err(|source| ConfigError::InvalidUrl {
+        field,
+        value: value.to_string(),
+        source: Box::new(source),
+    })
+}
+
+fn trim_opt(value: String) -> Option<String> {
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
 }

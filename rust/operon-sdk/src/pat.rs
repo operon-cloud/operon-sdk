@@ -1,11 +1,11 @@
 use std::time::Duration;
 
 use chrono::Utc;
-use reqwest::{Client, Method, StatusCode, Url};
+use reqwest::{Client, Method, Url};
 
 use crate::auth::decode_token_claims;
 use crate::config::{DEFAULT_BASE_URL, DEFAULT_TIMEOUT};
-use crate::errors::OperonError;
+use crate::errors::{decode_api_error, OperonError};
 use crate::models::{
     canonical_signing_algorithm, decode_payload_base64 as decode_payload_base64_impl, hash_bytes,
     sanitize_operon_headers, trim_opt, validate_payload_hash_format, OperonHeaders, Signature,
@@ -72,7 +72,10 @@ pub async fn sign_hash_with_pat(
     .await?;
 
     if !response.status().is_success() {
-        return Err(decode_error(response.status(), response.text().await.ok()));
+        return Err(decode_api_error(
+            response.status(),
+            response.text().await.ok(),
+        ));
     }
 
     #[derive(serde::Deserialize)]
@@ -145,7 +148,10 @@ pub async fn submit_transaction_with_pat(
     .await?;
 
     if !response.status().is_success() {
-        return Err(decode_error(response.status(), response.text().await.ok()));
+        return Err(decode_api_error(
+            response.status(),
+            response.text().await.ok(),
+        ));
     }
 
     let mut transaction = response
@@ -196,7 +202,10 @@ pub async fn validate_signature_with_pat(
     .await?;
 
     if !response.status().is_success() {
-        return Err(decode_error(response.status(), response.text().await.ok()));
+        return Err(decode_api_error(
+            response.status(),
+            response.text().await.ok(),
+        ));
     }
 
     response
@@ -237,7 +246,10 @@ pub async fn fetch_workstream(
     .await?;
 
     if !response.status().is_success() {
-        return Err(decode_error(response.status(), response.text().await.ok()));
+        return Err(decode_api_error(
+            response.status(),
+            response.text().await.ok(),
+        ));
     }
 
     response
@@ -272,7 +284,10 @@ pub async fn fetch_workstream_interactions(
     .await?;
 
     if !response.status().is_success() {
-        return Err(decode_error(response.status(), response.text().await.ok()));
+        return Err(decode_api_error(
+            response.status(),
+            response.text().await.ok(),
+        ));
     }
 
     let mut payload = response
@@ -309,7 +324,10 @@ pub async fn fetch_workstream_participants(
     .await?;
 
     if !response.status().is_success() {
-        return Err(decode_error(response.status(), response.text().await.ok()));
+        return Err(decode_api_error(
+            response.status(),
+            response.text().await.ok(),
+        ));
     }
 
     let mut payload = response
@@ -435,38 +453,4 @@ async fn request_raw(
     }
 
     request.send().await.map_err(OperonError::Transport)
-}
-
-fn decode_error(status: StatusCode, body: Option<String>) -> OperonError {
-    if let Some(body) = body {
-        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) {
-            let message = json
-                .get("message")
-                .and_then(|value| value.as_str())
-                .unwrap_or(status.as_str())
-                .to_string();
-            let code = json
-                .get("code")
-                .and_then(|value| value.as_str())
-                .map(|value| value.to_string());
-
-            return OperonError::Api {
-                status,
-                code,
-                message,
-            };
-        }
-
-        return OperonError::Api {
-            status,
-            code: None,
-            message: body,
-        };
-    }
-
-    OperonError::Api {
-        status,
-        code: None,
-        message: status.as_str().to_string(),
-    }
 }
