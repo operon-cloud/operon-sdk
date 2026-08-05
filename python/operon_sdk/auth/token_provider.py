@@ -7,7 +7,7 @@ import base64
 import json
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Protocol
 from urllib.parse import urlencode
 
 import httpx
@@ -21,6 +21,7 @@ class TokenClaims:
     """Known Operon claims extracted from a JWT payload."""
 
     participant_did: str = ""
+    participant_name: str = ""
     workstream_id: str = ""
     customer_id: str = ""
     workspace_id: str = ""
@@ -42,15 +43,16 @@ class AccessToken:
     """Container for issued OAuth tokens and key claims."""
 
     value: str
-    expires_at: datetime
+    expires_at: Optional[datetime] = None
     participant_did: str = ""
+    participant_name: str = ""
     workstream_id: str = ""
     customer_id: str = ""
     workspace_id: str = ""
     email: str = ""
     name: str = ""
-    tenant_ids: List[str] = field(default_factory=list)
-    roles: List[str] = field(default_factory=list)
+    tenant_ids: Optional[List[str]] = None
+    roles: Optional[List[str]] = None
     member_id: str = ""
     session_id: str = ""
     org_id: str = ""
@@ -58,6 +60,14 @@ class AccessToken:
     client_id: str = ""
     authorized_party: str = ""
     expires_at_unix: int = 0
+
+
+class TokenProvider(Protocol):
+    """Minimal caller-supplied asynchronous token provider."""
+
+    async def get_token(self) -> AccessToken:
+        """Return the token to use at the next operation boundary."""
+        ...
 
 
 def _as_str(value: Any) -> str:
@@ -115,6 +125,7 @@ def decode_token_claims(token: str) -> TokenClaims:
 
     return TokenClaims(
         participant_did=_as_str(data.get("participant_did")).strip(),
+        participant_name=_as_str(data.get("participant_name")).strip(),
         workstream_id=workstream.strip(),
         customer_id=_as_str(data.get("customer_id")).strip(),
         workspace_id=_as_str(data.get("workspace_id")).strip(),
@@ -132,6 +143,54 @@ def decode_token_claims(token: str) -> TokenClaims:
     )
 
 
+def normalize_access_token(token: AccessToken) -> AccessToken:
+    """Normalize a provider token and fill missing metadata from JWT claims."""
+
+    value = token.value.strip()
+    if not value:
+        raise ValidationError("token provider returned empty access token")
+
+    claims = decode_token_claims(value)
+
+    def scalar(primary: str, fallback: str) -> str:
+        return primary.strip() or fallback.strip()
+
+    def values(primary: Optional[List[str]], fallback: List[str]) -> List[str]:
+        selected = fallback if primary is None else primary
+        return [item.strip() for item in selected if item.strip()]
+
+    expires_at = token.expires_at
+    expires_at_unix = token.expires_at_unix
+    if expires_at is not None:
+        expires_at_unix = int(expires_at.timestamp())
+    elif expires_at_unix > 0:
+        expires_at = datetime.fromtimestamp(expires_at_unix, tz=timezone.utc)
+    elif claims.expires_at_unix > 0:
+        expires_at_unix = claims.expires_at_unix
+        expires_at = datetime.fromtimestamp(expires_at_unix, tz=timezone.utc)
+
+    return AccessToken(
+        value=value,
+        expires_at=expires_at,
+        participant_did=scalar(token.participant_did, claims.participant_did),
+        participant_name=scalar(token.participant_name, claims.participant_name),
+        workstream_id=scalar(token.workstream_id, claims.workstream_id),
+        customer_id=scalar(token.customer_id, claims.customer_id),
+        workspace_id=scalar(token.workspace_id, claims.workspace_id),
+        email=scalar(token.email, claims.email),
+        name=scalar(token.name, claims.name),
+        tenant_ids=values(token.tenant_ids, claims.tenant_ids),
+        roles=values(token.roles, claims.roles),
+        member_id=scalar(token.member_id, claims.member_id),
+        session_id=scalar(token.session_id, claims.session_id),
+        org_id=scalar(token.org_id, claims.org_id),
+        participant_id=scalar(token.participant_id, claims.participant_id),
+        client_id=scalar(token.client_id, claims.client_id),
+        authorized_party=scalar(token.authorized_party, claims.authorized_party),
+        expires_at_unix=expires_at_unix,
+    )
+
+
 class ClientCredentialsTokenProvider:
     """Fetches and caches access tokens using the client credentials flow."""
 
@@ -145,9 +204,12 @@ class ClientCredentialsTokenProvider:
         """Return a valid access token, refreshing near expiry."""
 
         async with self._lock:
-            if self._cached and self._cached.expires_at - timedelta(
-                seconds=self._config.token_leeway
-            ) > datetime.now(timezone.utc):
+            if (
+                self._cached
+                and self._cached.expires_at is not None
+                and self._cached.expires_at - timedelta(seconds=self._config.token_leeway)
+                > datetime.now(timezone.utc)
+            ):
                 return self._cached
 
             token = await self._fetch_token()
@@ -194,6 +256,7 @@ class ClientCredentialsTokenProvider:
             value=token_value,
             expires_at=expires_at,
             participant_did=claims.participant_did,
+            participant_name=claims.participant_name,
             workstream_id=claims.workstream_id,
             customer_id=claims.customer_id,
             workspace_id=claims.workspace_id,
@@ -244,6 +307,8 @@ class ClientCredentialsTokenProvider:
 __all__ = [
     "AccessToken",
     "ClientCredentialsTokenProvider",
+    "TokenProvider",
     "TokenClaims",
     "decode_token_claims",
+    "normalize_access_token",
 ]

@@ -3,10 +3,11 @@ from __future__ import annotations
 import base64
 import json
 import time
+from hashlib import sha256
 
 import pytest
 import respx
-from httpx import Response
+from httpx import Request, Response
 
 from operon_sdk import (
     HEADER_OPERON_DID,
@@ -17,13 +18,14 @@ from operon_sdk import (
     ClientAPIConfig,
     SessionValidationConfig,
     WorkstreamDataConfig,
+    fetch_workstream,
     fetch_workstream_interactions,
     sign_hash_with_pat,
     submit_transaction_with_pat,
     validate_session,
     validate_signature_with_pat,
 )
-from operon_sdk.errors import ValidationError
+from operon_sdk.errors import ApiError, ValidationError
 from operon_sdk.models import Signature, TransactionRequest
 
 
@@ -34,7 +36,7 @@ def build_token(claims: dict[str, object]) -> str:
 
 
 @pytest.mark.asyncio
-async def test_sign_hash_with_pat_sets_default_key_id_from_claims():
+async def test_sign_hash_with_pat_sets_default_key_id_from_claims() -> None:
     pat = build_token({"participant_did": "did:test:source"})
 
     with respx.mock(base_url="https://example.com") as mock:
@@ -60,11 +62,12 @@ async def test_sign_hash_with_pat_sets_default_key_id_from_claims():
 
 
 @pytest.mark.asyncio
-async def test_submit_transaction_with_pat_uses_claim_defaults():
+async def test_submit_transaction_with_pat_uses_claim_defaults() -> None:
     pat = build_token({"participant_did": "did:test:source", "workstream_id": "wstr-123"})
 
     with respx.mock(base_url="https://example.com") as mock:
-        def txn_callback(request):
+
+        def txn_callback(request: Request) -> Response:
             body = json.loads(request.content.decode())
             assert body["workstreamId"] == "wstr-123"
             assert body["sourceDid"] == "did:test:source"
@@ -88,7 +91,9 @@ async def test_submit_transaction_with_pat_uses_claim_defaults():
 
         request = TransactionRequest.new("corr-1", "int-1").with_payload_bytes(b"hello")
         request.target_did = "did:test:target"
-        request.signature = Signature(algorithm="EdDSA", value="manual", keyId="did:test:source#keys-1")
+        request.signature = Signature(
+            algorithm="EdDSA", value="manual", keyId="did:test:source#keys-1"
+        )
 
         txn = await submit_transaction_with_pat(
             ClientAPIConfig(base_url="https://example.com/api"),
@@ -100,7 +105,164 @@ async def test_submit_transaction_with_pat_uses_claim_defaults():
 
 
 @pytest.mark.asyncio
-async def test_fetch_workstream_interactions_with_override():
+async def test_submit_transaction_with_pat_omits_defaults_and_includes_zero_active_time() -> None:
+    pat = build_token({"participant_did": "did:test:source", "workstream_id": "wstr-123"})
+    payload = b"pat-hash-only"
+    expected_hash = base64.urlsafe_b64encode(sha256(payload).digest()).decode().rstrip("=")
+
+    with respx.mock(base_url="https://example.com") as mock:
+
+        def transaction_callback(request: Request) -> Response:
+            body = json.loads(request.content.decode())
+            assert body["payloadHash"] == expected_hash
+            assert body["activeTimeSeconds"] == 0
+            assert "payloadData" not in body
+            omitted = {
+                "roiClassification",
+                "roiCost",
+                "roiTime",
+                "state",
+                "stateId",
+                "stateLabel",
+                "sourceCode",
+                "sourceResourceType",
+                "sourceResourceId",
+                "roiBaseCost",
+                "roiBaseTime",
+                "roiCostSaving",
+                "roiTimeSaving",
+                "label",
+                "tags",
+                "actorExternalId",
+                "actorExternalDisplayName",
+                "actorExternalSource",
+                "assigneeExternalId",
+                "assigneeExternalDisplayName",
+                "assigneeExternalSource",
+                "customerId",
+                "workspaceId",
+                "createdBy",
+            }
+            assert omitted.isdisjoint(body)
+            return Response(
+                200,
+                json={
+                    "id": "txn-pat-zero",
+                    "correlationId": body["correlationId"],
+                    "workstreamId": body["workstreamId"],
+                    "interactionId": body["interactionId"],
+                    "sourceDid": body["sourceDid"],
+                    "targetDid": body["targetDid"],
+                    "signature": body["signature"],
+                    "activeTimeSeconds": body["activeTimeSeconds"],
+                    "payloadHash": body["payloadHash"],
+                },
+            )
+
+        mock.post("/api/v1/transactions").side_effect = transaction_callback
+
+        request = TransactionRequest.new("corr-pat-zero", "int-1").with_payload_bytes(payload)
+        request.target_did = "did:test:target"
+        request.signature = Signature(algorithm="EdDSA", value="manual")
+        request.active_time_seconds = 0
+
+        transaction = await submit_transaction_with_pat(
+            ClientAPIConfig(base_url="https://example.com/api"),
+            pat,
+            request,
+        )
+
+    assert transaction.active_time_seconds == 0
+
+
+@pytest.mark.asyncio
+async def test_submit_transaction_with_pat_forwards_state_without_source_fields() -> None:
+    pat = build_token({"participant_did": "did:test:source", "workstream_id": "wstr-123"})
+
+    with respx.mock(base_url="https://example.com") as mock:
+
+        def transaction_callback(request: Request) -> Response:
+            body = json.loads(request.content.decode())
+            assert body["state"] == "review"
+            assert body["stateId"] == "state-2"
+            assert body["stateLabel"] == "In Review"
+            assert "sourceCode" not in body
+            assert "sourceResourceType" not in body
+            assert "sourceResourceId" not in body
+            return Response(
+                200,
+                json={
+                    "id": "txn-state",
+                    "correlationId": body["correlationId"],
+                    "workstreamId": body["workstreamId"],
+                    "interactionId": body["interactionId"],
+                    "sourceDid": body["sourceDid"],
+                    "targetDid": body["targetDid"],
+                    "state": body["state"],
+                    "stateId": body["stateId"],
+                    "stateLabel": body["stateLabel"],
+                    "signature": body["signature"],
+                    "payloadHash": body["payloadHash"],
+                },
+            )
+
+        mock.post("/api/v1/transactions").side_effect = transaction_callback
+
+        request = (
+            TransactionRequest.new("corr-state", "int-1")
+            .with_payload_hash("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+            .with_target_did("did:test:target")
+            .with_signature(Signature(algorithm="EdDSA", value="manual"))
+        )
+        request.state = " review "
+        request.state_id = " state-2 "
+        request.state_label = " In Review "
+
+        transaction = await submit_transaction_with_pat(
+            ClientAPIConfig(base_url="https://example.com/api"),
+            pat,
+            request,
+        )
+
+    assert transaction.state_id == "state-2"
+
+
+@pytest.mark.asyncio
+async def test_submit_transaction_with_pat_preserves_api_error_details() -> None:
+    pat = build_token({"participant_did": "did:test:source", "workstream_id": "wstr-123"})
+
+    with respx.mock(base_url="https://example.com") as mock:
+        mock.post("/api/v1/transactions").return_value = Response(
+            422,
+            json={
+                "code": "INVALID_STATE",
+                "message": "state state-2 is unavailable",
+                "details": {"stateId": "state-2", "available": []},
+                "detail": {"legacy": True},
+            },
+        )
+        request = (
+            TransactionRequest.new("corr-error", "int-1")
+            .with_payload_hash("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+            .with_target_did("did:test:target")
+            .with_signature(Signature(algorithm="EdDSA", value="manual"))
+        )
+
+        with pytest.raises(ApiError) as caught:
+            await submit_transaction_with_pat(
+                ClientAPIConfig(base_url="https://example.com/api"),
+                pat,
+                request,
+            )
+
+    assert caught.value.status_code == 422
+    assert caught.value.code == "INVALID_STATE"
+    assert str(caught.value) == "state state-2 is unavailable"
+    assert caught.value.details == {"stateId": "state-2", "available": []}
+
+
+@pytest.mark.asyncio
+async def test_fetch_workstream_interactions_with_override() -> None:
     pat = build_token({"participant_did": "did:test:source"})
 
     with respx.mock(base_url="https://example.com") as mock:
@@ -126,7 +288,43 @@ async def test_fetch_workstream_interactions_with_override():
 
 
 @pytest.mark.asyncio
-async def test_validate_signature_with_pat_hash_mismatch():
+async def test_pat_workstream_state_catalog_preserves_all_fields() -> None:
+    pat = build_token({"participant_did": "did:test:source"})
+
+    with respx.mock(base_url="https://example.com") as mock:
+        mock.get("/api/v1/workstreams/wstr-state").return_value = Response(
+            200,
+            json={
+                "id": "wstr-state",
+                "defaultStateId": "state-done",
+                "states": [
+                    {
+                        "id": "state-done",
+                        "name": "Done",
+                        "status": "active",
+                        "sourceCode": "DONE",
+                        "slaClockStart": False,
+                        "slaClockStop": True,
+                    }
+                ],
+            },
+        )
+
+        workstream = await fetch_workstream(
+            WorkstreamDataConfig(base_url="https://example.com/api"),
+            pat,
+            "wstr-state",
+        )
+
+    assert workstream.default_state_id == "state-done"
+    assert len(workstream.states) == 1
+    assert workstream.states[0].source_code == "DONE"
+    assert workstream.states[0].sla_clock_start is False
+    assert workstream.states[0].sla_clock_stop is True
+
+
+@pytest.mark.asyncio
+async def test_validate_signature_with_pat_hash_mismatch() -> None:
     pat = build_token({"participant_did": "did:test:source"})
 
     with pytest.raises(ValidationError):
@@ -145,7 +343,7 @@ async def test_validate_signature_with_pat_hash_mismatch():
 
 
 @pytest.mark.asyncio
-async def test_validate_session_success():
+async def test_validate_session_success() -> None:
     exp = int(time.time()) + 600
     pat = build_token(
         {

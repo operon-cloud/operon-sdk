@@ -6,7 +6,7 @@ from base64 import b64decode, b64encode, urlsafe_b64decode, urlsafe_b64encode
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -178,7 +178,7 @@ class TransactionRequest(BaseModel):
             raise ValueError("correlation_id is required")
         if not interaction_id.strip():
             raise ValueError("interaction_id is required")
-        return cls(correlation_id=correlation_id.strip(), interaction_id=interaction_id.strip())
+        return cls(correlationId=correlation_id.strip(), interactionId=interaction_id.strip())
 
     def with_workstream_id(self, workstream_id: str) -> "TransactionRequest":
         self.workstream_id = workstream_id
@@ -269,17 +269,15 @@ class TransactionRequest(BaseModel):
         if self.roi_time_saving < 0:
             raise ValueError("ROITimeSaving cannot be negative")
 
-        if (
-            not self.actor_external_source.strip()
-            and (self.actor_external_id.strip() or self.actor_external_display_name.strip())
+        if not self.actor_external_source.strip() and (
+            self.actor_external_id.strip() or self.actor_external_display_name.strip()
         ):
             raise ValueError(
                 "ActorExternalSource is required when ActorExternalID or ActorExternalDisplayName is set"
             )
 
-        if (
-            not self.assignee_external_source.strip()
-            and (self.assignee_external_id.strip() or self.assignee_external_display_name.strip())
+        if not self.assignee_external_source.strip() and (
+            self.assignee_external_id.strip() or self.assignee_external_display_name.strip()
         ):
             raise ValueError(
                 "AssigneeExternalSource is required when AssigneeExternalID or "
@@ -291,6 +289,9 @@ class WorkstreamState(BaseModel):
     id: str
     name: str
     status: str = ""
+    source_code: str = Field(default="", alias="sourceCode")
+    sla_clock_start: bool = Field(default=False, alias="slaClockStart")
+    sla_clock_stop: bool = Field(default=False, alias="slaClockStop")
 
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
@@ -316,6 +317,38 @@ class Workstream(BaseModel):
     hcs_live_topic_id: str = Field(default="", alias="hcsLiveTopicId")
 
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    def _find(
+        self,
+        value: str,
+        selector: Callable[[WorkstreamState], str],
+    ) -> Optional[WorkstreamState]:
+        needle = value.strip().casefold()
+        if not needle:
+            return None
+        return next(
+            (state for state in self.states if selector(state).strip().casefold() == needle),
+            None,
+        )
+
+    def find_state(self, state_id: str) -> Optional[WorkstreamState]:
+        return self._find(state_id, lambda state: state.id)
+
+    def find_state_by_name(self, name: str) -> Optional[WorkstreamState]:
+        return self._find(name, lambda state: state.name)
+
+    def find_state_by_source_code(self, source_code: str) -> Optional[WorkstreamState]:
+        return self._find(source_code, lambda state: state.source_code)
+
+    def default_state(self) -> Optional[WorkstreamState]:
+        return self.find_state(self.default_state_id)
+
+    def active_states(self) -> List[WorkstreamState]:
+        return [
+            state.model_copy(deep=True)
+            for state in self.states
+            if state.status.strip().casefold() == WORKSTREAM_STATE_STATUS_ACTIVE
+        ]
 
 
 class InteractionSummary(BaseModel):

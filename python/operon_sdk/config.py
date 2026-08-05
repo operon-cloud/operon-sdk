@@ -3,10 +3,13 @@ from __future__ import annotations
 """Configuration helpers for the Operon Python SDK."""
 
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import TYPE_CHECKING, List, Optional
 from urllib.parse import urlparse
 
 from .models import ALGORITHM_ED25519, canonical_signing_algorithm
+
+if TYPE_CHECKING:
+    from .auth.token_provider import TokenProvider
 
 DEFAULT_BASE_URL = "https://api.operon.cloud/client-api"
 DEFAULT_TOKEN_URL = "https://auth.operon.cloud/oauth2/token"
@@ -46,12 +49,13 @@ def _trim_audience(audience: Optional[List[str]]) -> List[str]:
 class OperonConfig:
     """Holds configuration required to talk to Operon services."""
 
-    client_id: str
-    client_secret: str
+    client_id: str = ""
+    client_secret: str = ""
     base_url: str = DEFAULT_BASE_URL
-    token_url: str = DEFAULT_TOKEN_URL
+    token_url: str = ""
     scope: Optional[str] = None
     audience: List[str] = field(default_factory=list)
+    token_provider: Optional[TokenProvider] = None
     http_timeout: float = DEFAULT_HTTP_TIMEOUT
     token_leeway: float = DEFAULT_TOKEN_LEEWAY
     disable_self_sign: bool = False
@@ -63,15 +67,28 @@ class OperonConfig:
     def __post_init__(self) -> None:
         self.client_id = self.client_id.strip()
         self.client_secret = self.client_secret.strip()
-        if not self.client_id:
-            raise ValueError("client_id is required")
-        if not self.client_secret:
-            raise ValueError("client_secret is required")
-
         self.base_url = _normalise_base(self.base_url.strip() or DEFAULT_BASE_URL)
-        self.token_url = _normalise_token(self.token_url.strip() or DEFAULT_TOKEN_URL)
+        self.token_url = self.token_url.strip()
         self.scope = _trim_scope(self.scope)
-        self.audience = _trim_audience(self.audience)
+
+        if self.token_provider is not None:
+            if (
+                self.client_id
+                or self.client_secret
+                or self.token_url
+                or self.scope
+                or self.audience
+            ):
+                raise ValueError("token_provider cannot be used with client credential settings")
+            self.token_url = ""
+            self.audience = []
+        else:
+            self.audience = _trim_audience(self.audience)
+            if not self.client_id:
+                raise ValueError("client_id is required")
+            if not self.client_secret:
+                raise ValueError("client_secret is required")
+            self.token_url = _normalise_token(self.token_url or DEFAULT_TOKEN_URL)
 
         if self.http_timeout <= 0:
             raise ValueError("http_timeout must be > 0")

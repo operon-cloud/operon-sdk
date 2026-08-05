@@ -36,6 +36,7 @@ from .models import (
     decode_payload_base64,
     validate_payload_hash_format,
 )
+from .transactions import build_transaction_submission
 
 
 @dataclass(slots=True)
@@ -118,6 +119,8 @@ async def submit_transaction_with_pat(
 
     if not isinstance(request, TransactionRequest):
         raise ValidationError("request must be TransactionRequest")
+    if request.active_time_seconds is not None and request.active_time_seconds < 0:
+        raise ValidationError("ActiveTimeSeconds cannot be negative")
 
     pat = pat.strip()
     if not pat:
@@ -138,44 +141,7 @@ async def submit_transaction_with_pat(
         raise ValidationError(str(exc)) from exc
 
     timestamp = request.timestamp or datetime.now(timezone.utc)
-    submission: Dict[str, Any] = {
-        "correlationId": request.correlation_id,
-        "workstreamId": request.workstream_id,
-        "interactionId": request.interaction_id,
-        "timestamp": timestamp.isoformat(),
-        "sourceDid": request.source_did,
-        "targetDid": request.target_did,
-        "roiClassification": request.roi_classification,
-        "roiCost": request.roi_cost,
-        "roiTime": request.roi_time,
-        "activeTimeSeconds": request.active_time_seconds,
-        "state": request.state,
-        "stateId": request.state_id,
-        "stateLabel": request.state_label,
-        "roiBaseCost": request.roi_base_cost,
-        "roiBaseTime": request.roi_base_time,
-        "roiCostSaving": request.roi_cost_saving,
-        "roiTimeSaving": request.roi_time_saving,
-        "signature": request.signature.model_dump(by_alias=True),
-        "payloadHash": payload_hash,
-        "actorExternalId": request.actor_external_id,
-        "actorExternalDisplayName": request.actor_external_display_name,
-        "actorExternalSource": request.actor_external_source,
-        "assigneeExternalId": request.assignee_external_id,
-        "assigneeExternalDisplayName": request.assignee_external_display_name,
-        "assigneeExternalSource": request.assignee_external_source,
-        "customerId": request.customer_id,
-        "workspaceId": request.workspace_id,
-        "createdBy": request.created_by,
-    }
-
-    if request.label.strip():
-        submission["label"] = request.label.strip()
-
-    if request.tags:
-        cleaned_tags = [tag.strip() for tag in request.tags if tag.strip()]
-        if cleaned_tags:
-            submission["tags"] = cleaned_tags
+    submission = build_transaction_submission(request, payload_hash, timestamp)
 
     base_url, client, owns = _normalize_client_config(cfg)
     try:

@@ -6,12 +6,18 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 from hashlib import sha256
+from types import TracebackType
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 import httpx
 
-from .auth.token_provider import AccessToken, ClientCredentialsTokenProvider
+from .auth.token_provider import (
+    AccessToken,
+    ClientCredentialsTokenProvider,
+    TokenProvider,
+    normalize_access_token,
+)
 from .config import OperonConfig
 from .errors import ApiError, TransportError, ValidationError
 from .models import (
@@ -27,6 +33,7 @@ from .models import (
     build_key_id,
     canonical_signing_algorithm,
 )
+from .transactions import build_transaction_submission
 
 HEADER_OPERON_DID = "X-Operon-DID"
 HEADER_OPERON_PAYLOAD_HASH = "X-Operon-Payload-Hash"
@@ -52,22 +59,24 @@ class OperonClient:
         config: OperonConfig,
         *,
         client: Optional[httpx.AsyncClient] = None,
-        token_provider: Optional[ClientCredentialsTokenProvider] = None,
     ) -> None:
         self._config = config
         self._client = client or httpx.AsyncClient(timeout=config.http_timeout)
         self._owns_client = client is None
-        self._token_provider = token_provider or ClientCredentialsTokenProvider(
-            config, client=self._client
+        self._token_provider: TokenProvider = (
+            config.token_provider or ClientCredentialsTokenProvider(config, client=self._client)
         )
 
         self._reference_lock = asyncio.Lock()
         self._reference_loaded = False
+        self._reference_workstream_id = ""
         self._interaction_by_id: Dict[str, InteractionSummary] = {}
         self._participants: List[ParticipantSummary] = []
 
         self._claims_lock = asyncio.Lock()
         self._participant_did = ""
+        self._participant_id = ""
+        self._participant_name = ""
         self._workstream_id = ""
         self._customer_id = ""
         self._workspace_id = ""
@@ -85,7 +94,7 @@ class OperonClient:
     async def init(self) -> None:
         """Eagerly fetch an access token so auth/config errors surface quickly."""
 
-        await self._token_value()
+        await self._token()
         self._start_heartbeat()
 
     async def aclose(self) -> None:
@@ -98,7 +107,12 @@ class OperonClient:
     async def __aenter__(self) -> "OperonClient":
         return self
 
-    async def __aexit__(self, exc_type, exc, tb) -> None:
+    async def __aexit__(
+        self,
+        exc_type: Optional[type[BaseException]],
+        exc: Optional[BaseException],
+        tb: Optional[TracebackType],
+    ) -> None:
         await self.aclose()
 
     async def submit_transaction(self, request: TransactionRequest) -> Transaction:
@@ -106,6 +120,8 @@ class OperonClient:
 
         if not isinstance(request, TransactionRequest):
             raise ValidationError("request must be TransactionRequest")
+        if request.active_time_seconds is not None and request.active_time_seconds < 0:
+            raise ValidationError("ActiveTimeSeconds cannot be negative")
 
         await self.init()
 
@@ -114,7 +130,7 @@ class OperonClient:
         _, payload_hash = request.resolve_payload()
         request.payload_hash = payload_hash
 
-        token = await self._token_value()
+        operation_token = await self._token()
 
         signature = request.signature
         if not signature.value.strip():
@@ -122,10 +138,16 @@ class OperonClient:
                 raise ValidationError(
                     "automatic signing disabled: provide signature manually or enable self signing"
                 )
-            signature = await self._self_sign(token, payload_hash, self._config.signing_algorithm)
+            if not operation_token.participant_did.strip():
+                raise ValidationError("participant DID unavailable on access token")
+            signature = await self._self_sign(
+                operation_token.value,
+                payload_hash,
+                self._config.signing_algorithm,
+            )
 
         if not signature.key_id.strip():
-            source = request.source_did.strip() or self._participant_did.strip()
+            source = request.source_did.strip() or operation_token.participant_did.strip()
             if source:
                 signature.key_id = build_key_id(source)
 
@@ -138,49 +160,12 @@ class OperonClient:
 
         timestamp = request.timestamp or datetime.now(timezone.utc)
 
-        submission: Dict[str, Any] = {
-            "correlationId": request.correlation_id,
-            "workstreamId": request.workstream_id,
-            "interactionId": request.interaction_id,
-            "timestamp": timestamp.isoformat(),
-            "sourceDid": request.source_did,
-            "targetDid": request.target_did,
-            "roiClassification": request.roi_classification,
-            "roiCost": request.roi_cost,
-            "roiTime": request.roi_time,
-            "activeTimeSeconds": request.active_time_seconds,
-            "state": request.state,
-            "stateId": request.state_id,
-            "stateLabel": request.state_label,
-            "roiBaseCost": request.roi_base_cost,
-            "roiBaseTime": request.roi_base_time,
-            "roiCostSaving": request.roi_cost_saving,
-            "roiTimeSaving": request.roi_time_saving,
-            "signature": request.signature.model_dump(by_alias=True),
-            "payloadHash": payload_hash,
-            "actorExternalId": request.actor_external_id,
-            "actorExternalDisplayName": request.actor_external_display_name,
-            "actorExternalSource": request.actor_external_source,
-            "assigneeExternalId": request.assignee_external_id,
-            "assigneeExternalDisplayName": request.assignee_external_display_name,
-            "assigneeExternalSource": request.assignee_external_source,
-            "customerId": request.customer_id,
-            "workspaceId": request.workspace_id,
-            "createdBy": request.created_by,
-        }
-
-        if request.label.strip():
-            submission["label"] = request.label.strip()
-
-        if request.tags:
-            cleaned_tags = [tag.strip() for tag in request.tags if tag.strip()]
-            if cleaned_tags:
-                submission["tags"] = cleaned_tags
+        submission = build_transaction_submission(request, payload_hash, timestamp)
 
         response = await self._authorized_json_request(
             method="POST",
             path=TRANSACTIONS_ENDPOINT,
-            token=token,
+            token=operation_token.value,
             payload=submission,
         )
 
@@ -204,13 +189,13 @@ class OperonClient:
         """Return workstream details, defaulting to token-scoped workstream."""
 
         await self.init()
-        token = await self._token_value()
+        token = await self._token()
         target_workstream = self._resolve_workstream_id(workstream_id)
 
         response = await self._authorized_json_request(
             method="GET",
             path=f"/v1/workstreams/{quote(target_workstream, safe='')}",
-            token=token,
+            token=token.value,
         )
         return Workstream.model_validate(response.json())
 
@@ -220,13 +205,13 @@ class OperonClient:
         """Return interactions available to the target workstream."""
 
         await self.init()
-        token = await self._token_value()
+        token = await self._token()
         target_workstream = self._resolve_workstream_id(workstream_id)
 
         response = await self._authorized_json_request(
             method="GET",
             path=f"/v1/workstreams/{quote(target_workstream, safe='')}/interactions",
-            token=token,
+            token=token.value,
         )
         return WorkstreamInteractionsResponse.model_validate(response.json())
 
@@ -236,13 +221,13 @@ class OperonClient:
         """Return participants available to the target workstream."""
 
         await self.init()
-        token = await self._token_value()
+        token = await self._token()
         target_workstream = self._resolve_workstream_id(workstream_id)
 
         response = await self._authorized_json_request(
             method="GET",
             path=f"/v1/workstreams/{quote(target_workstream, safe='')}/participants",
-            token=token,
+            token=token.value,
         )
         return WorkstreamParticipantsResponse.model_validate(response.json())
 
@@ -261,17 +246,16 @@ class OperonClient:
         digest = sha256(payload).digest()
         payload_hash = _base64url_encode(digest)
 
-        token = await self._token_value()
+        token = await self._token()
         if self._config.disable_self_sign:
             raise ValidationError(
                 "automatic signing disabled: enable self signing to generate headers"
             )
 
-        signature = await self._self_sign(token, payload_hash, canonical)
-
-        did = self._participant_did.strip()
+        did = token.participant_did.strip()
         if not did:
             raise ValidationError("participant DID unavailable on access token")
+        signature = await self._self_sign(token.value, payload_hash, canonical)
 
         key_id = signature.key_id.strip() or build_key_id(did)
         signature_value = signature.value.strip()
@@ -312,11 +296,11 @@ class OperonClient:
                 f"payload hash mismatch: expected {computed_hash}, got {expected_hash}"
             )
 
-        token = await self._token_value()
+        token = await self._token()
         did = sanitized[HEADER_OPERON_DID]
         path = f"/v1/dids/{quote(did, safe='')}/signature/verify"
 
-        request_headers = {"Authorization": f"Bearer {token}"}
+        request_headers = {"Authorization": f"Bearer {token.value}"}
         request_headers.update(sanitized)
 
         try:
@@ -340,23 +324,8 @@ class OperonClient:
 
         return await self.validate_signature_headers(payload.encode(), headers)
 
-    async def _token_value(self) -> str:
-        token = await self._token_provider.get_token()
-
-        async with self._claims_lock:
-            self._participant_did = token.participant_did or self._participant_did
-            self._workstream_id = token.workstream_id or self._workstream_id
-            self._customer_id = token.customer_id or self._customer_id
-            self._workspace_id = token.workspace_id or self._workspace_id
-            self._email = token.email or self._email
-            self._name = token.name or self._name
-            self._tenant_ids = list(token.tenant_ids)
-            self._roles = list(token.roles)
-            self._member_id = token.member_id or self._member_id
-            self._session_id = token.session_id or self._session_id
-            self._org_id = token.org_id or self._org_id
-
-        return token.value
+    async def _token(self) -> AccessToken:
+        return await self._record_token(await self._token_provider.get_token())
 
     def _resolve_workstream_id(self, override: Optional[str] = None) -> str:
         if override and override.strip():
@@ -408,28 +377,40 @@ class OperonClient:
             request.source_did = self._participant_did.strip()
 
     async def _ensure_reference_data(self) -> None:
-        if self._reference_loaded:
+        current_workstream_id = self._workstream_id.strip()
+        if (
+            current_workstream_id
+            and self._reference_loaded
+            and self._reference_workstream_id == current_workstream_id
+        ):
             return
         await self._reload_reference_data()
 
     async def _reload_reference_data(self) -> None:
         async with self._reference_lock:
-            token = await self._token_value()
-            interactions = await self._fetch_interactions(token)
-            participants = await self._fetch_participants(token)
+            token = await self._token()
+            interactions = await self._fetch_interactions(token.value)
+            participants = await self._fetch_participants(token.value)
 
             did_by_id = {item.id: item.did for item in participants if item.id and item.did}
             hydrated: Dict[str, InteractionSummary] = {}
             for interaction in interactions:
                 interaction_copy = interaction.model_copy(deep=True)
-                if not interaction_copy.source_did and interaction_copy.source_participant_id in did_by_id:
+                if (
+                    not interaction_copy.source_did
+                    and interaction_copy.source_participant_id in did_by_id
+                ):
                     interaction_copy.source_did = did_by_id[interaction_copy.source_participant_id]
-                if not interaction_copy.target_did and interaction_copy.target_participant_id in did_by_id:
+                if (
+                    not interaction_copy.target_did
+                    and interaction_copy.target_participant_id in did_by_id
+                ):
                     interaction_copy.target_did = did_by_id[interaction_copy.target_participant_id]
                 hydrated[interaction_copy.id] = interaction_copy
 
             self._interaction_by_id = hydrated
             self._participants = [item.model_copy(deep=True) for item in participants]
+            self._reference_workstream_id = token.workstream_id.strip()
             self._reference_loaded = True
 
     async def _fetch_interactions(self, token: str) -> List[InteractionSummary]:
@@ -484,8 +465,6 @@ class OperonClient:
             raise ValidationError("self sign response missing signature")
 
         signature = Signature.model_validate(payload["signature"])
-        if not signature.key_id.strip() and self._participant_did.strip():
-            signature.key_id = build_key_id(self._participant_did)
         return signature
 
     async def _authorized_json_request(
@@ -563,7 +542,7 @@ class OperonClient:
             return
 
         try:
-            token = await self._token_provider.get_token()
+            token = await self._token()
         except Exception as exc:  # noqa: BLE001
             logger.warning("session heartbeat failed to obtain token", exc_info=exc)
             return
@@ -581,13 +560,36 @@ class OperonClient:
         if response.status_code == 401:
             logger.warning("session heartbeat returned 401; forcing token refresh")
             try:
-                await self._token_provider.force_refresh()
+                refresh = getattr(self._token_provider, "force_refresh", None)
+                if callable(refresh):
+                    refreshed = await refresh()
+                else:
+                    refreshed = await self._token_provider.get_token()
+                await self._record_token(refreshed)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("token refresh during heartbeat failed", exc_info=exc)
             return
 
         if response.status_code >= 400:
             logger.warning("session heartbeat unexpected status %s", response.status_code)
+
+    async def _record_token(self, token: AccessToken) -> AccessToken:
+        normalized = normalize_access_token(token)
+        async with self._claims_lock:
+            self._participant_did = normalized.participant_did.strip()
+            self._participant_id = normalized.participant_id.strip()
+            self._participant_name = normalized.participant_name.strip()
+            self._workstream_id = normalized.workstream_id.strip()
+            self._customer_id = normalized.customer_id.strip()
+            self._workspace_id = normalized.workspace_id.strip()
+            self._email = normalized.email.strip()
+            self._name = normalized.name.strip()
+            self._tenant_ids = list(normalized.tenant_ids or [])
+            self._roles = list(normalized.roles or [])
+            self._member_id = normalized.member_id.strip()
+            self._session_id = normalized.session_id.strip()
+            self._org_id = normalized.org_id.strip()
+        return normalized
 
 
 def _base64url_encode(data: bytes) -> str:

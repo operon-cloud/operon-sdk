@@ -27,15 +27,24 @@ class TransportError(OperonError):
 class ApiError(OperonError):
     """Represents an error returned by Operon APIs."""
 
-    def __init__(self, status_code: int, message: str, *, code: str | None = None) -> None:
+    def __init__(
+        self,
+        status_code: int,
+        message: str,
+        *,
+        code: str | None = None,
+        details: Any = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
+        self.details = details
 
     @classmethod
     def from_response(cls, response: httpx.Response) -> "ApiError":
         status = response.status_code
         code: str | None = None
+        details: Any = None
         message: str = response.reason_phrase or f"HTTP {status}"
 
         try:
@@ -46,6 +55,10 @@ class ApiError(OperonError):
         if isinstance(payload, dict):
             if payload.get("code") is not None:
                 code = str(payload.get("code"))
+            if "details" in payload:
+                details = payload["details"]
+            elif "detail" in payload:
+                details = payload["detail"]
             payload_message = payload.get("message")
             if payload_message:
                 message = str(payload_message)
@@ -56,4 +69,4 @@ class ApiError(OperonError):
         elif response.text:
             message = response.text
 
-        return cls(status, message, code=code)
+        return cls(status, message, code=code, details=details)
