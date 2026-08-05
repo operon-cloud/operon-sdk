@@ -14,6 +14,7 @@ import java.util.List;
  */
 public record DecodedClaims(
     String participantDid,
+    String participantName,
     String workstreamId,
     String customerId,
     String workspaceId,
@@ -47,6 +48,7 @@ public record DecodedClaims(
 
             return new DecodedClaims(
                 text(node, "participant_did"),
+                text(node, "participant_name"),
                 workstream,
                 text(node, "customer_id"),
                 text(node, "workspace_id"),
@@ -73,7 +75,7 @@ public record DecodedClaims(
             return null;
         }
         String text = value.asText();
-        return text == null || text.isBlank() ? null : text;
+        return text == null || text.isBlank() ? null : text.trim();
     }
 
     private static List<String> readArray(JsonNode node, String field) {
@@ -84,7 +86,7 @@ public record DecodedClaims(
         List<String> values = new ArrayList<>();
         arr.forEach(item -> {
             if (item.isTextual()) {
-                String value = item.asText();
+                String value = item.asText().trim();
                 if (!value.isBlank()) {
                     values.add(value);
                 }
@@ -103,6 +105,7 @@ public record DecodedClaims(
 
     private static DecodedClaims empty() {
         return new DecodedClaims(
+            null,
             null,
             null,
             null,

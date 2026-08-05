@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import cloud.operon.sdk.auth.DecodedClaims;
 import cloud.operon.sdk.internal.ApiErrorDecoder;
+import cloud.operon.sdk.internal.HttpUtil;
 import cloud.operon.sdk.internal.Json;
 
 import java.io.IOException;
@@ -47,14 +48,15 @@ public final class SessionValidator {
 
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create(baseUrl + "/v1/session/validate"))
+            .timeout(Config.DEFAULT_HTTP_TIMEOUT)
             .header("Authorization", "Bearer " + normalizedPat)
             .header("Accept", "application/json")
             .GET()
             .build();
 
-        HttpResponse<java.io.InputStream> response;
+        HttpResponse<byte[]> response;
         try {
-            response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            response = HttpUtil.send(client, request, Config.DEFAULT_HTTP_TIMEOUT);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new OperonException("perform validation request interrupted", ex);
@@ -62,12 +64,12 @@ public final class SessionValidator {
             throw new OperonException("perform validation request: " + ex.getMessage(), ex);
         }
 
-        try (java.io.InputStream stream = response.body()) {
+        try {
             if (response.statusCode() >= 400) {
-                throw ApiErrorDecoder.decode(response.statusCode(), stream);
+                throw ApiErrorDecoder.decode(response.statusCode(), response.body());
             }
 
-            JsonNode payload = Json.mapper().readTree(stream);
+            JsonNode payload = Json.mapper().readTree(response.body());
             DecodedClaims claims = DecodedClaims.decode(normalizedPat);
 
             Instant expiresAt = null;

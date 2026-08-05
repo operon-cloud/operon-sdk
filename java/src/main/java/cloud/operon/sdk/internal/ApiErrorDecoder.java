@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import cloud.operon.sdk.OperonApiException;
 
 import java.io.IOException;
-import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 
 /**
  * Utility for decoding error payloads from Operon services.
@@ -17,13 +17,8 @@ public final class ApiErrorDecoder {
     private ApiErrorDecoder() {
     }
 
-    public static OperonApiException decode(int statusCode, InputStream bodyStream) throws IOException {
-        if (bodyStream == null) {
-            return new OperonApiException(statusCode, null, null);
-        }
-
-        byte[] bytes = bodyStream.readAllBytes();
-        if (bytes.length == 0) {
+    public static OperonApiException decode(int statusCode, byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
             return new OperonApiException(statusCode, null, null);
         }
 
@@ -31,9 +26,12 @@ public final class ApiErrorDecoder {
             JsonNode node = MAPPER.readTree(bytes);
             String code = node.hasNonNull("code") ? node.get("code").asText() : null;
             String message = node.hasNonNull("message") ? node.get("message").asText() : null;
-            return new OperonApiException(statusCode, code, message);
+            JsonNode details = node.hasNonNull("details")
+                ? node.get("details")
+                : node.hasNonNull("detail") ? node.get("detail") : null;
+            return new OperonApiException(statusCode, code, message, details);
         } catch (IOException ex) {
-            String fallback = new String(bytes);
+            String fallback = new String(bytes, StandardCharsets.UTF_8);
             return new OperonApiException(statusCode, null, fallback);
         }
     }

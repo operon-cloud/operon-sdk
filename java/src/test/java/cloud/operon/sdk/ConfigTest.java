@@ -1,14 +1,40 @@
 package cloud.operon.sdk;
 
+import cloud.operon.sdk.auth.Token;
+import cloud.operon.sdk.auth.TokenProvider;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ConfigTest {
+
+    private static final TokenProvider PROVIDER = () -> new Token(
+        "opaque-token",
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        0L,
+        null
+    );
 
     @Test
     void appliesDefaultsForOptionalFields() {
@@ -26,6 +52,63 @@ class ConfigTest {
         assertEquals(Duration.ZERO, config.getSessionHeartbeatInterval());
         assertEquals(Duration.ZERO, config.getSessionHeartbeatTimeout());
         assertEquals("", config.getSessionHeartbeatUrl());
+    }
+
+    @Test
+    void acceptsProviderOnlyConfigurationWithoutCredentialDefaults() {
+        Config config = Config.builder()
+            .tokenProvider(PROVIDER)
+            .build();
+
+        assertSame(PROVIDER, config.getTokenProvider());
+        assertNull(config.getTokenUrl());
+        assertNull(config.getClientId());
+        assertNull(config.getClientSecret());
+        assertEquals(List.of(), config.getAudience());
+    }
+
+    @Test
+    void acceptsCompleteClientCredentialsConfiguration() {
+        Config config = Config.builder()
+            .clientId("id")
+            .clientSecret("secret")
+            .build();
+
+        assertNull(config.getTokenProvider());
+        assertEquals(Config.DEFAULT_TOKEN_URL, config.getTokenUrl());
+    }
+
+    @Test
+    void rejectsConfigurationWithoutAuthentication() {
+        assertThrows(IllegalArgumentException.class, () -> Config.builder().build());
+    }
+
+    @Test
+    void rejectsProviderMixedWithAnyCredentialSetting() {
+        assertThrows(IllegalArgumentException.class, () -> Config.builder()
+            .tokenProvider(PROVIDER)
+            .clientId("id")
+            .build());
+        assertThrows(IllegalArgumentException.class, () -> Config.builder()
+            .tokenProvider(PROVIDER)
+            .clientSecret("secret")
+            .build());
+        assertThrows(IllegalArgumentException.class, () -> Config.builder()
+            .tokenProvider(PROVIDER)
+            .tokenUrl("https://auth.example.com/token")
+            .build());
+        assertThrows(IllegalArgumentException.class, () -> Config.builder()
+            .tokenProvider(PROVIDER)
+            .scope("transactions:write")
+            .build());
+        assertThrows(IllegalArgumentException.class, () -> Config.builder()
+            .tokenProvider(PROVIDER)
+            .audience(List.of("client-api"))
+            .build());
+        assertThrows(IllegalArgumentException.class, () -> Config.builder()
+            .tokenProvider(PROVIDER)
+            .audience(List.of(""))
+            .build());
     }
 
     @Test

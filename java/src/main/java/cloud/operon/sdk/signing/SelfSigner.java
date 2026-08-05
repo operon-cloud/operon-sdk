@@ -10,6 +10,7 @@ import cloud.operon.sdk.internal.Json;
 import java.io.IOException;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -21,10 +22,12 @@ public final class SelfSigner implements Signer {
 
     private final HttpClient httpClient;
     private final String baseUrl;
+    private final Duration timeout;
 
-    public SelfSigner(HttpClient httpClient, String baseUrl) {
+    public SelfSigner(HttpClient httpClient, String baseUrl, Duration timeout) {
         this.httpClient = Objects.requireNonNull(httpClient, "httpClient");
         this.baseUrl = Objects.requireNonNull(baseUrl, "baseUrl");
+        this.timeout = Objects.requireNonNull(timeout, "timeout");
     }
 
     @Override
@@ -34,9 +37,16 @@ public final class SelfSigner implements Signer {
         requestBody.put("hashAlgorithm", "SHA-256");
         requestBody.put("algorithm", algorithm);
 
-        HttpResponse<java.io.InputStream> response;
+        HttpResponse<byte[]> response;
         try {
-            response = HttpUtil.sendJson(httpClient, "POST", baseUrl + "/v1/dids/self/sign", requestBody, bearerToken);
+            response = HttpUtil.sendJson(
+                httpClient,
+                "POST",
+                baseUrl + "/v1/dids/self/sign",
+                requestBody,
+                bearerToken,
+                timeout
+            );
         } catch (IOException | InterruptedException ex) {
             if (ex instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
@@ -45,12 +55,12 @@ public final class SelfSigner implements Signer {
             throw new OperonException("self sign request: " + ex.getMessage(), ex);
         }
 
-        try (java.io.InputStream bodyStream = response.body()) {
+        try {
             if (response.statusCode() >= 400) {
-                throw ApiErrorDecoder.decode(response.statusCode(), bodyStream);
+                throw ApiErrorDecoder.decode(response.statusCode(), response.body());
             }
 
-            JsonNode node = Json.mapper().readTree(bodyStream);
+            JsonNode node = Json.mapper().readTree(response.body());
             JsonNode signature = node.path("signature");
             String algorithmValue = signature.path("algorithm").asText();
             String value = signature.path("value").asText();

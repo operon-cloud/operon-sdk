@@ -6,6 +6,9 @@ package cloud.operon.sdk;
 public record WorkstreamState(
     String id,
     String name,
-    String status
+    String status,
+    String sourceCode,
+    boolean slaClockStart,
+    boolean slaClockStop
 ) {
 }

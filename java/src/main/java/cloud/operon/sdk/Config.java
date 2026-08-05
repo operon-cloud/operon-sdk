@@ -1,5 +1,7 @@
 package cloud.operon.sdk;
 
+import cloud.operon.sdk.auth.TokenProvider;
+
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.http.HttpClient;
@@ -33,6 +35,7 @@ public final class Config {
     private final String clientSecret;
     private final String scope;
     private final List<String> audience;
+    private final TokenProvider tokenProvider;
     private final HttpClient httpClient;
     private final Duration httpTimeout;
     private final Duration tokenLeeway;
@@ -49,6 +52,7 @@ public final class Config {
         this.clientSecret = builder.clientSecret;
         this.scope = builder.scope;
         this.audience = builder.audience == null ? null : new ArrayList<>(builder.audience);
+        this.tokenProvider = builder.tokenProvider;
         this.httpClient = builder.httpClient;
         this.httpTimeout = builder.httpTimeout;
         this.tokenLeeway = builder.tokenLeeway;
@@ -65,13 +69,34 @@ public final class Config {
 
     public Config withDefaults() {
         String resolvedBaseUrl = sanitizeUrl(Optional.ofNullable(baseUrl).orElse(DEFAULT_BASE_URL));
-        String resolvedTokenUrl = sanitizeUrl(Optional.ofNullable(tokenUrl).orElse(DEFAULT_TOKEN_URL));
+        boolean providerMode = tokenProvider != null;
+        boolean hasCredentialSettings = hasText(clientId)
+            || hasText(clientSecret)
+            || hasText(tokenUrl)
+            || hasText(scope)
+            || audience != null && !audience.isEmpty();
 
-        if (clientId == null || clientId.isBlank()) {
-            throw new IllegalArgumentException("ClientID is required");
-        }
-        if (clientSecret == null || clientSecret.isBlank()) {
-            throw new IllegalArgumentException("ClientSecret is required");
+        String resolvedTokenUrl = null;
+        String resolvedClientId = null;
+        String resolvedClientSecret = null;
+        String resolvedScope = null;
+        if (providerMode) {
+            if (hasCredentialSettings) {
+                throw new IllegalArgumentException(
+                    "TokenProvider cannot be combined with client credential settings"
+                );
+            }
+        } else {
+            if (!hasText(clientId)) {
+                throw new IllegalArgumentException("ClientID is required");
+            }
+            if (!hasText(clientSecret)) {
+                throw new IllegalArgumentException("ClientSecret is required");
+            }
+            resolvedTokenUrl = sanitizeUrl(Optional.ofNullable(tokenUrl).orElse(DEFAULT_TOKEN_URL));
+            resolvedClientId = clientId;
+            resolvedClientSecret = clientSecret;
+            resolvedScope = scope;
         }
 
         Duration resolvedTimeout = Optional.ofNullable(httpTimeout).orElse(DEFAULT_HTTP_TIMEOUT);
@@ -133,10 +158,11 @@ public final class Config {
         return new Builder()
             .baseUrl(resolvedBaseUrl)
             .tokenUrl(resolvedTokenUrl)
-            .clientId(clientId)
-            .clientSecret(clientSecret)
-            .scope(scope)
+            .clientId(resolvedClientId)
+            .clientSecret(resolvedClientSecret)
+            .scope(resolvedScope)
             .audience(resolvedAudience)
+            .tokenProvider(tokenProvider)
             .httpClient(resolvedClient)
             .httpTimeout(resolvedTimeout)
             .tokenLeeway(resolvedLeeway)
@@ -181,6 +207,10 @@ public final class Config {
         return trimmed;
     }
 
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
     private static String resolveHeartbeatUrl(String customUrl, String baseUrl) {
         String trimmed = Optional.ofNullable(customUrl).map(String::trim).orElse("");
         if (!trimmed.isEmpty()) {
@@ -211,6 +241,10 @@ public final class Config {
 
     public List<String> getAudience() {
         return Collections.unmodifiableList(audience);
+    }
+
+    public TokenProvider getTokenProvider() {
+        return tokenProvider;
     }
 
     public HttpClient getHttpClient() {
@@ -252,6 +286,7 @@ public final class Config {
         private String clientSecret;
         private String scope;
         private List<String> audience;
+        private TokenProvider tokenProvider;
         private HttpClient httpClient;
         private Duration httpTimeout;
         private Duration tokenLeeway;
@@ -288,6 +323,11 @@ public final class Config {
 
         public Builder audience(List<String> audience) {
             this.audience = audience == null ? null : new ArrayList<>(audience);
+            return this;
+        }
+
+        public Builder tokenProvider(TokenProvider tokenProvider) {
+            this.tokenProvider = tokenProvider;
             return this;
         }
 

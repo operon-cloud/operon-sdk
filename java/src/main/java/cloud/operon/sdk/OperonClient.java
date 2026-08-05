@@ -3,6 +3,7 @@ package cloud.operon.sdk;
 import com.fasterxml.jackson.databind.JsonNode;
 import cloud.operon.sdk.auth.ClientCredentialsManager;
 import cloud.operon.sdk.auth.Token;
+import cloud.operon.sdk.auth.TokenNormalizer;
 import cloud.operon.sdk.auth.TokenProvider;
 import cloud.operon.sdk.catalog.Interaction;
 import cloud.operon.sdk.catalog.Participant;
@@ -71,8 +72,11 @@ public final class OperonClient implements AutoCloseable {
 
     private final Object referenceLock = new Object();
     private boolean referenceLoaded;
+    private String referenceWorkstreamScope;
+    private long referenceTokenGeneration = -1;
 
     private final Object participantLock = new Object();
+    private long cachedTokenGeneration;
     private String cachedParticipantDid;
     private String cachedWorkstreamId;
     private String cachedCustomerId;
@@ -93,21 +97,23 @@ public final class OperonClient implements AutoCloseable {
         this.config = config.withDefaults();
         this.baseUrl = this.config.getBaseUrl();
         this.httpClient = this.config.getHttpClient();
-        this.tokenProvider = new ClientCredentialsManager(
-            this.httpClient,
-            this.config.getTokenUrl(),
-            this.config.getClientId(),
-            this.config.getClientSecret(),
-            this.config.getScope(),
-            this.config.getAudience(),
-            this.config.getTokenLeeway(),
-            this.config.getHttpTimeout()
-        );
+        this.tokenProvider = this.config.getTokenProvider() != null
+            ? this.config.getTokenProvider()
+            : new ClientCredentialsManager(
+                this.httpClient,
+                this.config.getTokenUrl(),
+                this.config.getClientId(),
+                this.config.getClientSecret(),
+                this.config.getScope(),
+                this.config.getAudience(),
+                this.config.getTokenLeeway(),
+                this.config.getHttpTimeout()
+            );
         if (this.config.isDisableSelfSign()) {
             this.signer = new DisabledSigner();
             this.selfSigning = false;
         } else {
-            this.signer = new SelfSigner(this.httpClient, this.baseUrl);
+            this.signer = new SelfSigner(this.httpClient, this.baseUrl, this.config.getHttpTimeout());
             this.selfSigning = true;
         }
         this.heartbeatInterval = this.config.getSessionHeartbeatInterval();
@@ -185,13 +191,13 @@ public final class OperonClient implements AutoCloseable {
         Objects.requireNonNull(request, "request");
         ensureInitialized();
 
-        Token token = getToken();
-        String bearer = token.getAccessToken();
-
         TransactionContext context = buildContext(request);
 
         TransactionRequest.PayloadResolution payloadResolution = request.resolvePayload();
         String payloadHash = payloadResolution.payloadHash();
+
+        Token token = getToken();
+        String bearer = token.getAccessToken();
 
         Signature signature = request.getSignature();
         if (signature == null) {
@@ -199,6 +205,9 @@ public final class OperonClient implements AutoCloseable {
         }
 
         if (selfSigning && trimToNull(signature.value()) == null) {
+            if (trimToNull(token.getParticipantDid()) == null) {
+                throw new OperonException("participant DID unavailable on access token");
+            }
             SigningResult result = signer.sign(bearer, payloadHash, config.getSigningAlgorithm());
             signature = new Signature(result.algorithm(), result.value(), result.keyId());
         }
@@ -209,11 +218,10 @@ public final class OperonClient implements AutoCloseable {
         if (trimToNull(signature.value()) == null) {
             throw new OperonException("Signature value is required");
         }
-
         if (trimToNull(signature.keyId()) == null) {
-            String source = firstNonEmpty(context.sourceDid(), cachedParticipantDid());
-            if (source != null) {
-                signature = signature.withKeyId(source + Config.DEFAULT_KEY_ID_SUFFIX);
+            String keyDid = firstNonEmpty(context.sourceDid(), token.getParticipantDid());
+            if (keyDid != null) {
+                signature = signature.withKeyId(keyDid + Config.DEFAULT_KEY_ID_SUFFIX);
             }
         }
 
@@ -263,18 +271,18 @@ public final class OperonClient implements AutoCloseable {
             DateTimeFormatter.ISO_INSTANT.format(timestamp),
             validated.getSourceDid(),
             validated.getTargetDid(),
-            validated.getRoiClassification(),
-            validated.getRoiCost(),
-            validated.getRoiTime(),
+            trimToNull(validated.getRoiClassification()),
+            nonZero(validated.getRoiCost()),
+            nonZero(validated.getRoiTime()),
             validated.getActiveTimeSeconds(),
-            validated.getState(),
-            validated.getStateId(),
-            validated.getStateLabel(),
-            validated.getRoiBaseCost(),
-            validated.getRoiBaseTime(),
-            validated.getRoiCostSaving(),
-            validated.getRoiTimeSaving(),
-            new SignaturePayload(signature.algorithm(), signature.value(), signature.keyId()),
+            trimToNull(validated.getState()),
+            trimToNull(validated.getStateId()),
+            trimToNull(validated.getStateLabel()),
+            nonZero(validated.getRoiBaseCost()),
+            nonZero(validated.getRoiBaseTime()),
+            nonZero(validated.getRoiCostSaving()),
+            nonZero(validated.getRoiTimeSaving()),
+            new SignaturePayload(signature.algorithm(), signature.value(), trimToNull(signature.keyId())),
             payloadHash,
             sanitizedLabel,
             sanitizedTags,
@@ -289,9 +297,16 @@ public final class OperonClient implements AutoCloseable {
             trimToNull(validated.getCreatedBy())
         );
 
-        HttpResponse<java.io.InputStream> response;
+        HttpResponse<byte[]> response;
         try {
-            response = HttpUtil.sendJson(httpClient, "POST", baseUrl + "/v1/transactions", submission, bearer);
+            response = HttpUtil.sendJson(
+                httpClient,
+                "POST",
+                baseUrl + "/v1/transactions",
+                submission,
+                bearer,
+                config.getHttpTimeout()
+            );
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new OperonException("submit transaction interrupted", ex);
@@ -299,11 +314,11 @@ public final class OperonClient implements AutoCloseable {
             throw new OperonException("submit transaction request: " + ex.getMessage(), ex);
         }
 
-        try (java.io.InputStream bodyStream = response.body()) {
+        try {
             if (response.statusCode() >= 400) {
-                throw ApiErrorDecoder.decode(response.statusCode(), bodyStream);
+                throw ApiErrorDecoder.decode(response.statusCode(), response.body());
             }
-            return Json.mapper().readValue(bodyStream, Transaction.class);
+            return Json.mapper().readValue(response.body(), Transaction.class);
         } catch (IOException ex) {
             throw new OperonException("decode transaction response: " + ex.getMessage(), ex);
         }
@@ -318,14 +333,15 @@ public final class OperonClient implements AutoCloseable {
         String bearer = getToken().getAccessToken();
         String workstream = resolveWorkstreamId(workstreamIdOverride);
 
-        HttpResponse<java.io.InputStream> response;
+        HttpResponse<byte[]> response;
         try {
             response = HttpUtil.sendJson(
                 httpClient,
                 "GET",
                 baseUrl + "/v1/workstreams/" + urlEncodePath(workstream),
                 null,
-                bearer
+                bearer,
+                config.getHttpTimeout()
             );
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -334,11 +350,11 @@ public final class OperonClient implements AutoCloseable {
             throw new OperonException("get workstream request: " + ex.getMessage(), ex);
         }
 
-        try (java.io.InputStream stream = response.body()) {
+        try {
             if (response.statusCode() >= 400) {
-                throw ApiErrorDecoder.decode(response.statusCode(), stream);
+                throw ApiErrorDecoder.decode(response.statusCode(), response.body());
             }
-            return Json.mapper().readValue(stream, Workstream.class);
+            return Json.mapper().readValue(response.body(), Workstream.class);
         } catch (IOException ex) {
             throw new OperonException("decode workstream response: " + ex.getMessage(), ex);
         }
@@ -350,14 +366,15 @@ public final class OperonClient implements AutoCloseable {
         String bearer = getToken().getAccessToken();
         String workstream = resolveWorkstreamId(workstreamIdOverride);
 
-        HttpResponse<java.io.InputStream> response;
+        HttpResponse<byte[]> response;
         try {
             response = HttpUtil.sendJson(
                 httpClient,
                 "GET",
                 baseUrl + "/v1/workstreams/" + urlEncodePath(workstream) + "/interactions",
                 null,
-                bearer
+                bearer,
+                config.getHttpTimeout()
             );
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -366,11 +383,11 @@ public final class OperonClient implements AutoCloseable {
             throw new OperonException("get workstream interactions request: " + ex.getMessage(), ex);
         }
 
-        try (java.io.InputStream stream = response.body()) {
+        try {
             if (response.statusCode() >= 400) {
-                throw ApiErrorDecoder.decode(response.statusCode(), stream);
+                throw ApiErrorDecoder.decode(response.statusCode(), response.body());
             }
-            return Json.mapper().readValue(stream, WorkstreamInteractionsResponse.class);
+            return Json.mapper().readValue(response.body(), WorkstreamInteractionsResponse.class);
         } catch (IOException ex) {
             throw new OperonException("decode workstream interactions response: " + ex.getMessage(), ex);
         }
@@ -382,14 +399,15 @@ public final class OperonClient implements AutoCloseable {
         String bearer = getToken().getAccessToken();
         String workstream = resolveWorkstreamId(workstreamIdOverride);
 
-        HttpResponse<java.io.InputStream> response;
+        HttpResponse<byte[]> response;
         try {
             response = HttpUtil.sendJson(
                 httpClient,
                 "GET",
                 baseUrl + "/v1/workstreams/" + urlEncodePath(workstream) + "/participants",
                 null,
-                bearer
+                bearer,
+                config.getHttpTimeout()
             );
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -398,11 +416,11 @@ public final class OperonClient implements AutoCloseable {
             throw new OperonException("get workstream participants request: " + ex.getMessage(), ex);
         }
 
-        try (java.io.InputStream stream = response.body()) {
+        try {
             if (response.statusCode() >= 400) {
-                throw ApiErrorDecoder.decode(response.statusCode(), stream);
+                throw ApiErrorDecoder.decode(response.statusCode(), response.body());
             }
-            return Json.mapper().readValue(stream, WorkstreamParticipantsResponse.class);
+            return Json.mapper().readValue(response.body(), WorkstreamParticipantsResponse.class);
         } catch (IOException ex) {
             throw new OperonException("decode workstream participants response: " + ex.getMessage(), ex);
         }
@@ -428,12 +446,12 @@ public final class OperonClient implements AutoCloseable {
             throw new OperonException("automatic signing disabled: enable self signing to generate headers");
         }
 
-        SigningResult result = signer.sign(token.getAccessToken(), payloadHash, selectedAlgorithm);
-
-        String did = trimToNull(cachedParticipantDid());
+        String did = trimToNull(token.getParticipantDid());
         if (did == null) {
             throw new OperonException("participant DID unavailable on access token");
         }
+
+        SigningResult result = signer.sign(token.getAccessToken(), payloadHash, selectedAlgorithm);
 
         String signatureValue = trimToNull(result.value());
         if (signatureValue == null) {
@@ -484,6 +502,7 @@ public final class OperonClient implements AutoCloseable {
             .uri(URI.create(
                 baseUrl + "/v1/dids/" + urlEncodePath(sanitized.get(HEADER_OPERON_DID)) + "/signature/verify"
             ))
+            .timeout(config.getHttpTimeout())
             .POST(HttpRequest.BodyPublishers.ofByteArray(payload == null ? new byte[0] : payload))
             .header("Authorization", "Bearer " + bearer);
 
@@ -491,9 +510,9 @@ public final class OperonClient implements AutoCloseable {
             requestBuilder.header(entry.getKey(), entry.getValue());
         }
 
-        HttpResponse<java.io.InputStream> response;
+        HttpResponse<byte[]> response;
         try {
-            response = httpClient.send(requestBuilder.build(), HttpResponse.BodyHandlers.ofInputStream());
+            response = HttpUtil.send(httpClient, requestBuilder.build(), config.getHttpTimeout());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new OperonException("POST /v1/dids/{did}/signature/verify interrupted", ex);
@@ -501,11 +520,11 @@ public final class OperonClient implements AutoCloseable {
             throw new OperonException("POST /v1/dids/{did}/signature/verify: " + ex.getMessage(), ex);
         }
 
-        try (java.io.InputStream stream = response.body()) {
+        try {
             if (response.statusCode() >= 400) {
-                throw ApiErrorDecoder.decode(response.statusCode(), stream);
+                throw ApiErrorDecoder.decode(response.statusCode(), response.body());
             }
-            return Json.mapper().readValue(stream, SignatureValidationResult.class);
+            return Json.mapper().readValue(response.body(), SignatureValidationResult.class);
         } catch (IOException ex) {
             throw new OperonException("decode signature validation response: " + ex.getMessage(), ex);
         }
@@ -530,26 +549,34 @@ public final class OperonClient implements AutoCloseable {
     }
 
     private void ensureReferenceData() throws OperonException {
-        if (referenceLoaded) {
-            return;
-        }
-
         synchronized (referenceLock) {
-            if (referenceLoaded) {
+            TokenCacheState cachedToken = cachedTokenState();
+            if (referenceDataMatches(cachedToken)) {
                 return;
             }
-            Token token = getToken();
-            loadReferenceData(token.getAccessToken());
+            TokenAcquisition acquisition = acquireToken();
+            loadReferenceData(acquisition.token().getAccessToken());
             referenceLoaded = true;
+            referenceWorkstreamScope = acquisition.workstreamScope();
+            referenceTokenGeneration = acquisition.generation();
         }
     }
 
     private void reloadReferenceData() throws OperonException {
         synchronized (referenceLock) {
-            Token token = getToken();
-            loadReferenceData(token.getAccessToken());
+            TokenAcquisition acquisition = acquireToken();
+            loadReferenceData(acquisition.token().getAccessToken());
             referenceLoaded = true;
+            referenceWorkstreamScope = acquisition.workstreamScope();
+            referenceTokenGeneration = acquisition.generation();
         }
+    }
+
+    private boolean referenceDataMatches(TokenCacheState tokenState) {
+        if (!referenceLoaded || !Objects.equals(referenceWorkstreamScope, tokenState.workstreamScope())) {
+            return false;
+        }
+        return tokenState.workstreamScope() != null || referenceTokenGeneration == tokenState.generation();
     }
 
     private void loadReferenceData(String bearer) throws OperonException {
@@ -585,9 +612,16 @@ public final class OperonClient implements AutoCloseable {
 
     private List<Interaction> fetchInteractions(String bearer) throws OperonException {
         String path = "/v1/interactions";
-        HttpResponse<java.io.InputStream> response;
+        HttpResponse<byte[]> response;
         try {
-            response = HttpUtil.sendJson(httpClient, "GET", baseUrl + path, null, bearer);
+            response = HttpUtil.sendJson(
+                httpClient,
+                "GET",
+                baseUrl + path,
+                null,
+                bearer,
+                config.getHttpTimeout()
+            );
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new OperonException("fetch interactions interrupted", ex);
@@ -595,12 +629,12 @@ public final class OperonClient implements AutoCloseable {
             throw new OperonException("fetch interactions request: " + ex.getMessage(), ex);
         }
 
-        try (java.io.InputStream stream = response.body()) {
+        try {
             if (response.statusCode() >= 400) {
-                throw ApiErrorDecoder.decode(response.statusCode(), stream);
+                throw ApiErrorDecoder.decode(response.statusCode(), response.body());
             }
 
-            JsonNode root = Json.mapper().readTree(stream);
+            JsonNode root = Json.mapper().readTree(response.body());
             JsonNode data = root.path("data");
             List<Interaction> results = new ArrayList<>();
             if (data.isArray()) {
@@ -633,9 +667,16 @@ public final class OperonClient implements AutoCloseable {
 
     private List<Participant> fetchParticipants(String bearer) throws OperonException {
         String path = "/v1/participants";
-        HttpResponse<java.io.InputStream> response;
+        HttpResponse<byte[]> response;
         try {
-            response = HttpUtil.sendJson(httpClient, "GET", baseUrl + path, null, bearer);
+            response = HttpUtil.sendJson(
+                httpClient,
+                "GET",
+                baseUrl + path,
+                null,
+                bearer,
+                config.getHttpTimeout()
+            );
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new OperonException("fetch participants interrupted", ex);
@@ -643,12 +684,12 @@ public final class OperonClient implements AutoCloseable {
             throw new OperonException("fetch participants request: " + ex.getMessage(), ex);
         }
 
-        try (java.io.InputStream stream = response.body()) {
+        try {
             if (response.statusCode() >= 400) {
-                throw ApiErrorDecoder.decode(response.statusCode(), stream);
+                throw ApiErrorDecoder.decode(response.statusCode(), response.body());
             }
 
-            JsonNode root = Json.mapper().readTree(stream);
+            JsonNode root = Json.mapper().readTree(response.body());
             JsonNode data = root.path("data");
             List<Participant> results = new ArrayList<>();
             if (data.isArray()) {
@@ -747,8 +788,17 @@ public final class OperonClient implements AutoCloseable {
     }
 
     private Token getToken() throws OperonException {
-        Token token = tokenProvider.token();
+        return acquireToken().token();
+    }
+
+    private TokenAcquisition acquireToken() throws OperonException {
+        return normalizeAndCache(tokenProvider.token());
+    }
+
+    private TokenAcquisition normalizeAndCache(Token rawToken) throws OperonException {
+        Token token = TokenNormalizer.normalize(rawToken);
         synchronized (participantLock) {
+            cachedTokenGeneration++;
             cachedParticipantDid = emptyToNull(token.getParticipantDid());
             cachedWorkstreamId = emptyToNull(token.getWorkstreamId());
             cachedCustomerId = emptyToNull(token.getCustomerId());
@@ -760,8 +810,14 @@ public final class OperonClient implements AutoCloseable {
             cachedMemberId = emptyToNull(token.getMemberId());
             cachedSessionId = emptyToNull(token.getSessionId());
             cachedOrgId = emptyToNull(token.getOrgId());
+            return new TokenAcquisition(token, cachedWorkstreamId, cachedTokenGeneration);
         }
-        return token;
+    }
+
+    private TokenCacheState cachedTokenState() {
+        synchronized (participantLock) {
+            return new TokenCacheState(cachedWorkstreamId, cachedTokenGeneration);
+        }
     }
 
     private String cachedParticipantDid() {
@@ -789,6 +845,10 @@ public final class OperonClient implements AutoCloseable {
             }
         }
         return results.isEmpty() ? null : results;
+    }
+
+    private static Integer nonZero(Integer value) {
+        return value == null || value == 0 ? null : value;
     }
 
     private static List<String> readStringArray(JsonNode node) {
@@ -846,7 +906,7 @@ public final class OperonClient implements AutoCloseable {
             return;
         }
 
-        Token token = tokenProvider.token();
+        Token token = getToken();
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create(heartbeatUrl))
             .header("Authorization", "Bearer " + token.getAccessToken())
@@ -854,11 +914,11 @@ public final class OperonClient implements AutoCloseable {
             .GET()
             .build();
 
-        HttpResponse<Void> response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
+        HttpResponse<byte[]> response = HttpUtil.send(httpClient, request, heartbeatTimeout);
         int status = response.statusCode();
         if (status == 401) {
             LOGGER.warning("[operon-sdk] session heartbeat returned 401; forcing token refresh");
-            tokenProvider.forceRefresh();
+            normalizeAndCache(tokenProvider.forceRefresh());
         } else if (status >= 400) {
             LOGGER.warning(() -> "[operon-sdk] session heartbeat unexpected status " + status);
         }
@@ -904,6 +964,12 @@ public final class OperonClient implements AutoCloseable {
     }
 
     private record TransactionContext(String workstreamId, String interactionId, String sourceDid, String targetDid) {
+    }
+
+    private record TokenAcquisition(Token token, String workstreamScope, long generation) {
+    }
+
+    private record TokenCacheState(String workstreamScope, long generation) {
     }
 
     private record SignaturePayload(String algorithm, String value, String keyId) {

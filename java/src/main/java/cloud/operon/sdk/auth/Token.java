@@ -9,6 +9,7 @@ import java.util.List;
 public final class Token {
     private final String accessToken;
     private final String participantDid;
+    private final String participantName;
     private final String workstreamId;
     private final String customerId;
     private final String workspaceId;
@@ -28,6 +29,7 @@ public final class Token {
     public Token(
         String accessToken,
         String participantDid,
+        String participantName,
         String workstreamId,
         String customerId,
         String workspaceId,
@@ -46,6 +48,7 @@ public final class Token {
     ) {
         this.accessToken = accessToken;
         this.participantDid = participantDid;
+        this.participantName = participantName;
         this.workstreamId = workstreamId;
         this.customerId = customerId;
         this.workspaceId = workspaceId;
@@ -69,6 +72,10 @@ public final class Token {
 
     public String getParticipantDid() {
         return participantDid;
+    }
+
+    public String getParticipantName() {
+        return participantName;
     }
 
     public String getWorkstreamId() {

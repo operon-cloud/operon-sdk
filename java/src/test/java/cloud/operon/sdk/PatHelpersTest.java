@@ -17,6 +17,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -36,6 +37,8 @@ class PatHelpersTest {
         server.createContext("/client-api/v1/dids/self/sign", exchange ->
             respond(exchange, 200, "{\"signature\":{\"algorithm\":\"EdDSA\",\"value\":\"signed\",\"keyId\":\"\"}}"));
         server.createContext("/client-api/v1/transactions", new TransactionHandler());
+        server.createContext("/client-api/v1/workstreams/wstr-1", exchange ->
+            respond(exchange, 200, workstreamResponse()));
         server.createContext("/client-api/v1/workstreams/wstr-1/interactions", exchange ->
             respond(exchange, 200, "{\"interactions\":[{\"id\":\"wint-1\",\"workstreamId\":\"wstr-1\"}],\"totalCount\":1,\"page\":1,\"pageSize\":1000,\"hasMore\":false}"));
         server.createContext("/client-api/v1/dids/did%3Atest%3Asource/signature/verify", exchange ->
@@ -75,6 +78,10 @@ class PatHelpersTest {
             .targetDid("did:test:target")
             .signature(new Signature("EdDSA", "manual", "did:test:source#keys-1"))
             .payload("payload")
+            .activeTimeSeconds(0)
+            .state("open")
+            .stateId("state-1")
+            .stateLabel("Open")
             .build();
 
         Transaction txn = PatHelpers.submitTransactionWithPAT(
@@ -89,6 +96,58 @@ class PatHelpersTest {
         JsonNode payload = Json.mapper().readTree(lastTransactionBody);
         assertEquals("wstr-1", payload.path("workstreamId").asText());
         assertEquals("did:test:source", payload.path("sourceDid").asText());
+        assertEquals(0, payload.path("activeTimeSeconds").asInt());
+        assertEquals("open", payload.path("state").asText());
+        assertEquals("state-1", payload.path("stateId").asText());
+        assertEquals("Open", payload.path("stateLabel").asText());
+        assertTrue(payload.hasNonNull("payloadHash"));
+        assertTrue(!payload.has("payloadData"));
+        assertTrue(!payload.has("sourceCode"));
+        assertTrue(!payload.has("sourceResourceType"));
+        assertTrue(!payload.has("sourceResourceId"));
+        assertTrue(!payload.has("label"));
+        assertTrue(!payload.has("tags"));
+    }
+
+    @Test
+    void omitsBlankAndZeroOptionalTransactionFields() throws Exception {
+        TransactionRequest request = TransactionRequest.builder()
+            .correlationId("corr-omission")
+            .interactionId("intr-1")
+            .targetDid("did:test:target")
+            .signature(new Signature("EdDSA", "manual", " "))
+            .payload("payload")
+            .activeTimeSeconds(0)
+            .roiClassification(" ")
+            .roiCost(0)
+            .roiTime(0)
+            .roiBaseCost(0)
+            .roiBaseTime(0)
+            .roiCostSaving(0)
+            .roiTimeSaving(0)
+            .state(" ")
+            .stateId(" ")
+            .stateLabel(" ")
+            .label(" ")
+            .tags(List.of(" ", ""))
+            .actorExternalId(" ")
+            .actorExternalDisplayName(" ")
+            .actorExternalSource(" ")
+            .assigneeExternalId(" ")
+            .assigneeExternalDisplayName(" ")
+            .assigneeExternalSource(" ")
+            .customerId(" ")
+            .workspaceId(" ")
+            .createdBy(" ")
+            .build();
+
+        PatHelpers.submitTransactionWithPAT(
+            new ClientAPIConfig(baseUri + "/client-api", HttpClient.newHttpClient()),
+            buildToken(),
+            request
+        );
+
+        assertTransactionOmissions(Json.mapper().readTree(lastTransactionBody));
     }
 
     @Test
@@ -102,6 +161,21 @@ class PatHelpersTest {
 
         assertEquals(1, response.interactions().size());
         assertEquals("wint-1", response.interactions().get(0).id());
+    }
+
+    @Test
+    void fetchWorkstreamRetainsCompleteStateCatalog() throws Exception {
+        Workstream workstream = PatHelpers.fetchWorkstream(
+            new WorkstreamDataConfig(baseUri + "/client-api", HttpClient.newHttpClient()),
+            buildToken()
+        );
+
+        assertEquals("state-2", workstream.defaultStateId());
+        assertEquals(3, workstream.states().size());
+        WorkstreamState state = workstream.states().get(0);
+        assertEquals("new", state.sourceCode());
+        assertTrue(state.slaClockStart());
+        assertTrue(!state.slaClockStop());
     }
 
     @Test
@@ -148,5 +222,52 @@ class PatHelpersTest {
         String payloadJson = "{\"participant_did\":\"did:test:source\",\"workstream_id\":\"wstr-1\"}";
         String payload = Base64.getUrlEncoder().withoutPadding().encodeToString(payloadJson.getBytes(StandardCharsets.UTF_8));
         return header + '.' + payload + "._";
+    }
+
+    private static String workstreamResponse() {
+        return """
+            {
+              "id":"wstr-1",
+              "name":"Support",
+              "status":"active",
+              "defaultStateId":"state-2",
+              "states":[
+                {"id":"state-1","name":"Open","status":" active ","sourceCode":"new","slaClockStart":true,"slaClockStop":false},
+                {"id":"state-2","name":"Review","status":"ACTIVE","sourceCode":"review","slaClockStart":false,"slaClockStop":true},
+                {"id":"state-3","name":"Closed","status":"inactive","sourceCode":"done","slaClockStart":false,"slaClockStop":true}
+              ]
+            }
+            """;
+    }
+
+    private static void assertTransactionOmissions(JsonNode submission) {
+        assertEquals(0, submission.path("activeTimeSeconds").asInt());
+        assertTrue(submission.path("signature").hasNonNull("value"));
+        for (String field : List.of(
+            "roiClassification",
+            "roiCost",
+            "roiTime",
+            "roiBaseCost",
+            "roiBaseTime",
+            "roiCostSaving",
+            "roiTimeSaving",
+            "state",
+            "stateId",
+            "stateLabel",
+            "label",
+            "tags",
+            "actorExternalId",
+            "actorExternalDisplayName",
+            "actorExternalSource",
+            "assigneeExternalId",
+            "assigneeExternalDisplayName",
+            "assigneeExternalSource",
+            "customerId",
+            "workspaceId",
+            "createdBy"
+        )) {
+            assertTrue(!submission.has(field), () -> field + " must be omitted");
+        }
+        assertTrue(!submission.path("signature").has("keyId"), "blank signature keyId must be omitted");
     }
 }

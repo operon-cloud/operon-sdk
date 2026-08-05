@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import cloud.operon.sdk.OperonApiException;
 import cloud.operon.sdk.OperonException;
 import cloud.operon.sdk.internal.ApiErrorDecoder;
+import cloud.operon.sdk.internal.HttpUtil;
 import cloud.operon.sdk.internal.Json;
 
 import java.io.IOException;
@@ -109,10 +110,10 @@ public final class ClientCredentialsManager implements TokenProvider {
     }
 
     private Token fetchToken() throws OperonException {
-        HttpResponse<java.io.InputStream> response;
+        HttpResponse<byte[]> response;
         try {
             HttpRequest request = legacyEndpoint ? legacyRequest() : modernRequest();
-            response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            response = HttpUtil.send(httpClient, request, requestTimeout);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new OperonException("request token interrupted", ex);
@@ -120,13 +121,13 @@ public final class ClientCredentialsManager implements TokenProvider {
             throw new OperonException("request token: " + ex.getMessage(), ex);
         }
 
-        try (java.io.InputStream bodyStream = response.body()) {
+        try {
             if (response.statusCode() >= 400) {
-                OperonApiException apiError = ApiErrorDecoder.decode(response.statusCode(), bodyStream);
+                OperonApiException apiError = ApiErrorDecoder.decode(response.statusCode(), response.body());
                 throw apiError;
             }
 
-            JsonNode node = Json.mapper().readTree(bodyStream);
+            JsonNode node = Json.mapper().readTree(response.body());
             String accessToken = node.path("access_token").asText();
             if (accessToken == null || accessToken.isBlank()) {
                 throw new OperonException("token response missing access_token");
@@ -142,6 +143,7 @@ public final class ClientCredentialsManager implements TokenProvider {
             return new Token(
                 accessToken,
                 claims.participantDid(),
+                claims.participantName(),
                 claims.workstreamId(),
                 claims.customerId(),
                 claims.workspaceId(),

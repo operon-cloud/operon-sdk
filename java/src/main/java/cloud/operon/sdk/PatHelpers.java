@@ -45,7 +45,11 @@ public final class PatHelpers {
         String normalizedAlgorithm = requireAlgorithm(algorithm);
 
         NormalizedClientConfig normalized = normalizeClientConfig(cfg);
-        SelfSigner signer = new SelfSigner(normalized.httpClient(), normalized.baseUrl());
+        SelfSigner signer = new SelfSigner(
+            normalized.httpClient(),
+            normalized.baseUrl(),
+            Config.DEFAULT_HTTP_TIMEOUT
+        );
 
         SigningResult result = signer.sign(normalizedPat, normalizedHash, normalizedAlgorithm);
         Signature signature = new Signature(result.algorithm(), result.value(), result.keyId());
@@ -127,21 +131,21 @@ public final class PatHelpers {
             DateTimeFormatter.ISO_INSTANT.format(timestamp),
             validated.getSourceDid(),
             validated.getTargetDid(),
-            validated.getRoiClassification(),
-            validated.getRoiCost(),
-            validated.getRoiTime(),
+            trimToNull(validated.getRoiClassification()),
+            nonZero(validated.getRoiCost()),
+            nonZero(validated.getRoiTime()),
             validated.getActiveTimeSeconds(),
-            validated.getState(),
-            validated.getStateId(),
-            validated.getStateLabel(),
-            validated.getRoiBaseCost(),
-            validated.getRoiBaseTime(),
-            validated.getRoiCostSaving(),
-            validated.getRoiTimeSaving(),
+            trimToNull(validated.getState()),
+            trimToNull(validated.getStateId()),
+            trimToNull(validated.getStateLabel()),
+            nonZero(validated.getRoiBaseCost()),
+            nonZero(validated.getRoiBaseTime()),
+            nonZero(validated.getRoiCostSaving()),
+            nonZero(validated.getRoiTimeSaving()),
             new SignaturePayload(
                 validated.getSignature().algorithm(),
                 validated.getSignature().value(),
-                validated.getSignature().keyId()
+                trimToNull(validated.getSignature().keyId())
             ),
             payloadHash,
             trimToNull(validated.getLabel()),
@@ -157,14 +161,15 @@ public final class PatHelpers {
             trimToNull(validated.getCreatedBy())
         );
 
-        HttpResponse<java.io.InputStream> response;
+        HttpResponse<byte[]> response;
         try {
             response = HttpUtil.sendJson(
                 normalized.httpClient(),
                 "POST",
                 normalized.baseUrl() + "/v1/transactions",
                 submission,
-                normalizedPat
+                normalizedPat,
+                Config.DEFAULT_HTTP_TIMEOUT
             );
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -173,11 +178,11 @@ public final class PatHelpers {
             throw new OperonException("perform transaction request: " + ex.getMessage(), ex);
         }
 
-        try (java.io.InputStream stream = response.body()) {
+        try {
             if (response.statusCode() >= 400) {
-                throw ApiErrorDecoder.decode(response.statusCode(), stream);
+                throw ApiErrorDecoder.decode(response.statusCode(), response.body());
             }
-            return Json.mapper().readValue(stream, Transaction.class);
+            return Json.mapper().readValue(response.body(), Transaction.class);
         } catch (IOException ex) {
             throw new OperonException("decode transaction response: " + ex.getMessage(), ex);
         }
@@ -207,6 +212,7 @@ public final class PatHelpers {
                 normalized.baseUrl() + "/v1/dids/" + urlEncodePath(sanitized.get(OperonClient.HEADER_OPERON_DID))
                     + "/signature/verify"
             ))
+            .timeout(Config.DEFAULT_HTTP_TIMEOUT)
             .POST(HttpRequest.BodyPublishers.ofByteArray(payload == null ? new byte[0] : payload))
             .header("Authorization", "Bearer " + normalizedPat);
 
@@ -214,9 +220,13 @@ public final class PatHelpers {
             requestBuilder.header(entry.getKey(), entry.getValue());
         }
 
-        HttpResponse<java.io.InputStream> response;
+        HttpResponse<byte[]> response;
         try {
-            response = normalized.httpClient().send(requestBuilder.build(), HttpResponse.BodyHandlers.ofInputStream());
+            response = HttpUtil.send(
+                normalized.httpClient(),
+                requestBuilder.build(),
+                Config.DEFAULT_HTTP_TIMEOUT
+            );
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new OperonException("perform signature validation request interrupted", ex);
@@ -224,11 +234,11 @@ public final class PatHelpers {
             throw new OperonException("perform signature validation request: " + ex.getMessage(), ex);
         }
 
-        try (java.io.InputStream stream = response.body()) {
+        try {
             if (response.statusCode() >= 400) {
-                throw ApiErrorDecoder.decode(response.statusCode(), stream);
+                throw ApiErrorDecoder.decode(response.statusCode(), response.body());
             }
-            return Json.mapper().readValue(stream, SignatureValidationResult.class);
+            return Json.mapper().readValue(response.body(), SignatureValidationResult.class);
         } catch (IOException ex) {
             throw new OperonException("decode signature validation response: " + ex.getMessage(), ex);
         }
@@ -261,12 +271,12 @@ public final class PatHelpers {
         String pat,
         String... workstreamId
     ) throws OperonException {
-        HttpResponse<java.io.InputStream> response = fetchWorkstreamDataset(cfg, pat, "", workstreamId);
-        try (java.io.InputStream stream = response.body()) {
+        HttpResponse<byte[]> response = fetchWorkstreamDataset(cfg, pat, "", workstreamId);
+        try {
             if (response.statusCode() >= 400) {
-                throw ApiErrorDecoder.decode(response.statusCode(), stream);
+                throw ApiErrorDecoder.decode(response.statusCode(), response.body());
             }
-            return Json.mapper().readValue(stream, Workstream.class);
+            return Json.mapper().readValue(response.body(), Workstream.class);
         } catch (IOException ex) {
             throw new OperonException("decode workstream response: " + ex.getMessage(), ex);
         }
@@ -277,12 +287,12 @@ public final class PatHelpers {
         String pat,
         String... workstreamId
     ) throws OperonException {
-        HttpResponse<java.io.InputStream> response = fetchWorkstreamDataset(cfg, pat, "interactions", workstreamId);
-        try (java.io.InputStream stream = response.body()) {
+        HttpResponse<byte[]> response = fetchWorkstreamDataset(cfg, pat, "interactions", workstreamId);
+        try {
             if (response.statusCode() >= 400) {
-                throw ApiErrorDecoder.decode(response.statusCode(), stream);
+                throw ApiErrorDecoder.decode(response.statusCode(), response.body());
             }
-            return Json.mapper().readValue(stream, WorkstreamInteractionsResponse.class);
+            return Json.mapper().readValue(response.body(), WorkstreamInteractionsResponse.class);
         } catch (IOException ex) {
             throw new OperonException("decode workstream interactions response: " + ex.getMessage(), ex);
         }
@@ -293,18 +303,18 @@ public final class PatHelpers {
         String pat,
         String... workstreamId
     ) throws OperonException {
-        HttpResponse<java.io.InputStream> response = fetchWorkstreamDataset(cfg, pat, "participants", workstreamId);
-        try (java.io.InputStream stream = response.body()) {
+        HttpResponse<byte[]> response = fetchWorkstreamDataset(cfg, pat, "participants", workstreamId);
+        try {
             if (response.statusCode() >= 400) {
-                throw ApiErrorDecoder.decode(response.statusCode(), stream);
+                throw ApiErrorDecoder.decode(response.statusCode(), response.body());
             }
-            return Json.mapper().readValue(stream, WorkstreamParticipantsResponse.class);
+            return Json.mapper().readValue(response.body(), WorkstreamParticipantsResponse.class);
         } catch (IOException ex) {
             throw new OperonException("decode workstream participants response: " + ex.getMessage(), ex);
         }
     }
 
-    private static HttpResponse<java.io.InputStream> fetchWorkstreamDataset(
+    private static HttpResponse<byte[]> fetchWorkstreamDataset(
         WorkstreamDataConfig cfg,
         String pat,
         String resource,
@@ -321,13 +331,14 @@ public final class PatHelpers {
 
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create(endpoint))
+            .timeout(Config.DEFAULT_HTTP_TIMEOUT)
             .GET()
             .header("Authorization", "Bearer " + normalizedPat)
             .header("Accept", "application/json")
             .build();
 
         try {
-            return normalized.httpClient().send(request, HttpResponse.BodyHandlers.ofInputStream());
+            return HttpUtil.send(normalized.httpClient(), request, Config.DEFAULT_HTTP_TIMEOUT);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new OperonException("perform request interrupted", ex);
@@ -426,6 +437,10 @@ public final class PatHelpers {
             }
         }
         return out.isEmpty() ? null : out;
+    }
+
+    private static Integer nonZero(Integer value) {
+        return value == null || value == 0 ? null : value;
     }
 
     private static String urlEncodePath(String value) {
