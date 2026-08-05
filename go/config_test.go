@@ -53,16 +53,22 @@ func TestConfigValidateAcceptsInjectedTokenProviderMode(t *testing.T) {
 	require.Equal(t, AlgorithmEd25519, cfg.SigningAlgorithm)
 }
 
-func TestConfigValidateRejectsMixedTokenProviderAndClientCredentials(t *testing.T) {
-	cfg := Config{
-		TokenProvider: staticTokenProvider{},
-		ClientID:      "client",
-		ClientSecret:  "secret",
+func TestConfigValidateRejectsAllMixedInjectedAuthSettings(t *testing.T) {
+	tests := map[string]func(*Config){
+		"client id":     func(c *Config) { c.ClientID = "client" },
+		"client secret": func(c *Config) { c.ClientSecret = "secret" },
+		"token url":     func(c *Config) { c.TokenURL = "https://auth.example/token" },
+		"scope":         func(c *Config) { c.Scope = "transactions:write" },
+		"audience":      func(c *Config) { c.Audience = []string{"client-api"} },
 	}
 
-	err := cfg.Validate()
-	require.Error(t, err)
-	require.ErrorContains(t, err, "TokenProvider cannot be used with ClientID or ClientSecret")
+	for name, mutate := range tests {
+		t.Run(name, func(t *testing.T) {
+			cfg := Config{TokenProvider: staticTokenProvider{}}
+			mutate(&cfg)
+			require.ErrorContains(t, cfg.Validate(), "TokenProvider cannot be used")
+		})
+	}
 }
 
 func TestConfigValidateRespectsCustomValues(t *testing.T) {

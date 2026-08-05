@@ -6,14 +6,74 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/operon-cloud/operon-sdk/go/internal/auth"
 	"github.com/operon-cloud/operon-sdk/go/internal/catalog"
 )
+
+type sequenceAuthProvider struct {
+	tokens []auth.Token
+	next   int
+}
+
+func (p *sequenceAuthProvider) Token(context.Context) (auth.Token, error) {
+	token := p.tokens[p.next]
+	p.next++
+	return token, nil
+}
+
+func (p *sequenceAuthProvider) ForceRefresh(ctx context.Context) (auth.Token, error) {
+	return p.Token(ctx)
+}
 
 func TestClientCachedParticipantDID(t *testing.T) {
 	var client Client
 	require.Equal(t, "", client.cachedParticipantDID())
 	client.participantDID = "did:example:participant"
 	require.Equal(t, "did:example:participant", client.cachedParticipantDID())
+}
+
+func TestClientTokenReplacesCachedMetadata(t *testing.T) {
+	provider := &sequenceAuthProvider{tokens: []auth.Token{
+		{
+			AccessToken:     "first-token",
+			ParticipantDID:  "did:example:first",
+			ParticipantID:   "participant-1",
+			ParticipantName: "Participant One",
+			WorkstreamID:    "workstream-1",
+			CustomerID:      "customer-1",
+			WorkspaceID:     "workspace-1",
+			Email:           "first@example.test",
+			Name:            "First User",
+			TenantIDs:       []string{"tenant-1"},
+			Roles:           []string{"role-1"},
+			MemberID:        "member-1",
+			SessionID:       "session-1",
+			OrgID:           "org-1",
+		},
+		{AccessToken: "second-token"},
+	}}
+	client := &Client{tokens: provider}
+
+	first, err := client.tokenValue(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "first-token", first)
+
+	second, err := client.tokenValue(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "second-token", second)
+	require.Empty(t, client.participantDID)
+	require.Empty(t, client.participantID)
+	require.Empty(t, client.participantName)
+	require.Empty(t, client.workstreamID)
+	require.Empty(t, client.customerID)
+	require.Empty(t, client.workspaceID)
+	require.Empty(t, client.email)
+	require.Empty(t, client.name)
+	require.Nil(t, client.tenantIDs)
+	require.Nil(t, client.roles)
+	require.Empty(t, client.memberID)
+	require.Empty(t, client.sessionID)
+	require.Empty(t, client.orgID)
 }
 
 func TestPopulateInteractionFieldsFillsFromRegistry(t *testing.T) {

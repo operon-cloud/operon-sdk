@@ -59,19 +59,14 @@ func (c *Config) Validate() error {
 	c.BaseURL = strings.TrimRight(baseURL, "/")
 
 	if c.TokenProvider != nil {
-		if strings.TrimSpace(c.ClientID) != "" || strings.TrimSpace(c.ClientSecret) != "" {
-			return errors.New("TokenProvider cannot be used with ClientID or ClientSecret")
+		if strings.TrimSpace(c.ClientID) != "" ||
+			strings.TrimSpace(c.ClientSecret) != "" ||
+			strings.TrimSpace(c.TokenURL) != "" ||
+			strings.TrimSpace(c.Scope) != "" ||
+			len(c.Audience) != 0 {
+			return errors.New("TokenProvider cannot be used with client credential settings")
 		}
-
-		tokenURL := strings.TrimSpace(c.TokenURL)
-		if tokenURL != "" {
-			if _, err := url.ParseRequestURI(tokenURL); err != nil {
-				return fmt.Errorf("invalid TokenURL: %w", err)
-			}
-			c.TokenURL = strings.TrimRight(tokenURL, "/")
-		} else {
-			c.TokenURL = ""
-		}
+		c.TokenURL = ""
 	} else {
 		tokenURL := strings.TrimSpace(c.TokenURL)
 		if tokenURL == "" {

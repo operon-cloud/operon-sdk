@@ -161,6 +161,7 @@ func SubmitTransactionWithPAT(ctx context.Context, cfg ClientAPIConfig, pat stri
 		ROIClassification:           req.ROIClassification,
 		ROICost:                     req.ROICost,
 		ROITime:                     req.ROITime,
+		ActiveTimeSeconds:           req.ActiveTimeSeconds,
 		State:                       req.State,
 		StateID:                     req.StateID,
 		StateLabel:                  req.StateLabel,

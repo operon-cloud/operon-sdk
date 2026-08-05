@@ -41,7 +41,7 @@ func (c *Client) GenerateSignatureHeaders(ctx context.Context, payload []byte, a
 	digest := sha256.Sum256(payload)
 	payloadHash := base64.RawURLEncoding.EncodeToString(digest[:])
 
-	token, err := c.tokenValue(ctx)
+	operationToken, err := c.token(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -50,12 +50,12 @@ func (c *Client) GenerateSignatureHeaders(ctx context.Context, payload []byte, a
 		return nil, errors.New("automatic signing disabled: enable self signing to generate headers")
 	}
 
-	did := strings.TrimSpace(c.cachedParticipantDID())
+	did := strings.TrimSpace(operationToken.ParticipantDID)
 	if did == "" {
 		return nil, errors.New("participant DID unavailable on access token")
 	}
 
-	signature, err := c.signer.Sign(ctx, token, payloadHash, selectedAlgorithm)
+	signature, err := c.signer.Sign(ctx, operationToken.AccessToken, payloadHash, selectedAlgorithm)
 	if err != nil {
 		if errors.Is(err, signing.ErrSigningDisabled) {
 			return nil, errors.New("automatic signing disabled: enable self signing to generate headers")

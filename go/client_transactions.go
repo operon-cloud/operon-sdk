@@ -38,17 +38,17 @@ func (c *Client) SubmitTransaction(ctx context.Context, req TransactionRequest) 
 		sanitizedTags = append(sanitizedTags, trimmed)
 	}
 
-	token, err := c.tokenValue(ctx)
+	operationToken, err := c.token(ctx)
 	if err != nil {
 		return nil, err
 	}
 
 	signature := req.Signature
 	if c.selfSigning && strings.TrimSpace(signature.Value) == "" {
-		if strings.TrimSpace(c.cachedParticipantDID()) == "" {
+		if strings.TrimSpace(operationToken.ParticipantDID) == "" {
 			return nil, errors.New("participant DID unavailable on access token")
 		}
-		signed, signErr := c.signer.Sign(ctx, token, payloadHash, c.signingAlgorithm)
+		signed, signErr := c.signer.Sign(ctx, operationToken.AccessToken, payloadHash, c.signingAlgorithm)
 		if signErr != nil {
 			if errors.Is(signErr, signing.ErrSigningDisabled) {
 				return nil, errors.New("automatic signing disabled: provide signature manually or enable self signing")
@@ -65,7 +65,7 @@ func (c *Client) SubmitTransaction(ctx context.Context, req TransactionRequest) 
 	if strings.TrimSpace(signature.KeyID) == "" {
 		source := strings.TrimSpace(req.SourceDID)
 		if source == "" {
-			if did := c.cachedParticipantDID(); did != "" {
+			if did := strings.TrimSpace(operationToken.ParticipantDID); did != "" {
 				source = did
 			}
 		}
@@ -121,7 +121,7 @@ func (c *Client) SubmitTransaction(ctx context.Context, req TransactionRequest) 
 		apiReq.Tags = sanitizedTags
 	}
 
-	resp, err := c.authorizedJSONRequest(ctx, http.MethodPost, "/v1/transactions", token, apiReq)
+	resp, err := c.authorizedJSONRequest(ctx, http.MethodPost, "/v1/transactions", operationToken.AccessToken, apiReq)
 	if err != nil {
 		return nil, err
 	}

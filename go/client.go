@@ -145,58 +145,36 @@ func (c *Client) ensureInitialized(ctx context.Context) error {
 	return nil
 }
 
-func (c *Client) tokenValue(ctx context.Context) (string, error) {
+func (c *Client) token(ctx context.Context) (auth.Token, error) {
 	token, err := c.tokens.Token(ctx)
 	if err != nil {
-		return "", err
+		return auth.Token{}, err
 	}
 
 	c.participantMu.Lock()
-	if did := strings.TrimSpace(token.ParticipantDID); did != "" {
-		c.participantDID = did
-	}
-	if participantID := strings.TrimSpace(token.ParticipantID); participantID != "" {
-		c.participantID = participantID
-	}
-	if participantName := strings.TrimSpace(token.ParticipantName); participantName != "" {
-		c.participantName = participantName
-	}
-	if workstream := strings.TrimSpace(token.WorkstreamID); workstream != "" {
-		c.workstreamID = workstream
-	}
-	if customer := strings.TrimSpace(token.CustomerID); customer != "" {
-		c.customerID = customer
-	}
-	if workspace := strings.TrimSpace(token.WorkspaceID); workspace != "" {
-		c.workspaceID = workspace
-	}
-	if email := strings.TrimSpace(token.Email); email != "" {
-		c.email = email
-	}
-	if name := strings.TrimSpace(token.Name); name != "" {
-		c.name = name
-	}
-	if token.TenantIDs != nil {
-		c.tenantIDs = append([]string(nil), token.TenantIDs...)
-	} else {
-		c.tenantIDs = nil
-	}
-	if token.Roles != nil {
-		c.roles = append([]string(nil), token.Roles...)
-	} else {
-		c.roles = nil
-	}
-	if member := strings.TrimSpace(token.MemberID); member != "" {
-		c.memberID = member
-	}
-	if session := strings.TrimSpace(token.SessionID); session != "" {
-		c.sessionID = session
-	}
-	if org := strings.TrimSpace(token.OrgID); org != "" {
-		c.orgID = org
-	}
+	c.participantDID = strings.TrimSpace(token.ParticipantDID)
+	c.participantID = strings.TrimSpace(token.ParticipantID)
+	c.participantName = strings.TrimSpace(token.ParticipantName)
+	c.workstreamID = strings.TrimSpace(token.WorkstreamID)
+	c.customerID = strings.TrimSpace(token.CustomerID)
+	c.workspaceID = strings.TrimSpace(token.WorkspaceID)
+	c.email = strings.TrimSpace(token.Email)
+	c.name = strings.TrimSpace(token.Name)
+	c.tenantIDs = append([]string(nil), token.TenantIDs...)
+	c.roles = append([]string(nil), token.Roles...)
+	c.memberID = strings.TrimSpace(token.MemberID)
+	c.sessionID = strings.TrimSpace(token.SessionID)
+	c.orgID = strings.TrimSpace(token.OrgID)
 	c.participantMu.Unlock()
 
+	return token, nil
+}
+
+func (c *Client) tokenValue(ctx context.Context) (string, error) {
+	token, err := c.token(ctx)
+	if err != nil {
+		return "", err
+	}
 	return token.AccessToken, nil
 }
 

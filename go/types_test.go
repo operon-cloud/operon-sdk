@@ -14,7 +14,7 @@ func TestTransactionRequestResolvePayloadBytes(t *testing.T) {
 	encoded, hash, err := req.resolvePayload()
 	require.NoError(t, err)
 	require.Equal(t, base64.StdEncoding.EncodeToString([]byte("hello")), encoded)
-	require.Len(t, hash, 43)
+	require.Equal(t, "LPJNul-wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ", hash)
 }
 
 func TestTransactionRequestResolvePayloadMismatch(t *testing.T) {
@@ -147,6 +147,22 @@ func TestTransactionRequestValidateForSubmitRejectsNegativeLegacyROI(t *testing.
 	req = base
 	req.ROITimeSaving = -1
 	require.ErrorContains(t, req.ValidateForSubmit(), "ROITimeSaving")
+}
+
+func TestTransactionRequestValidateForSubmitRejectsNegativeActiveTime(t *testing.T) {
+	activeTimeSeconds := -1
+	req := TransactionRequest{
+		CorrelationID:     "corr",
+		WorkstreamID:      "workstream",
+		InteractionID:     "interaction",
+		SourceDID:         "did:example:source",
+		TargetDID:         "did:example:target",
+		Signature:         Signature{Algorithm: AlgorithmEd25519, Value: "sig"},
+		PayloadHash:       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		ActiveTimeSeconds: &activeTimeSeconds,
+	}
+
+	require.ErrorContains(t, req.ValidateForSubmit(), "ActiveTimeSeconds cannot be negative")
 }
 
 func TestTransactionUnmarshalIncludesExternalAndLegacyROIFields(t *testing.T) {

@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	operon "github.com/operon-cloud/operon-sdk/go"
@@ -54,6 +56,23 @@ type transactionSubmission struct {
 	CreatedBy                   string           `json:"createdBy,omitempty"`
 }
 
+type handlerErrorRecorder struct {
+	mu       sync.Mutex
+	messages []string
+}
+
+func (r *handlerErrorRecorder) Errorf(format string, args ...any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.messages = append(r.messages, fmt.Sprintf(format, args...))
+}
+
+func (r *handlerErrorRecorder) Messages() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.messages...)
+}
+
 func newTestClient(t *testing.T, handler http.HandlerFunc, cfg operon.Config) (*operon.Client, func()) {
 	t.Helper()
 
@@ -62,7 +81,7 @@ func newTestClient(t *testing.T, handler http.HandlerFunc, cfg operon.Config) (*
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = srv.URL
 	}
-	if cfg.TokenURL == "" {
+	if cfg.TokenURL == "" && cfg.TokenProvider == nil {
 		cfg.TokenURL = srv.URL + "/token"
 	}
 	if cfg.TokenProvider == nil {
@@ -106,6 +125,8 @@ func (p *rotatingTokenProvider) Token(context.Context) (operon.Token, error) {
 }
 
 func TestClientSubmitTransactionWithInjectedTokenProvider(t *testing.T) {
+	const expectedPayloadHash = "5Ey7mEjo3icoAm3OeSxC9NnHDMssNzq8a7E211ECfpg"
+	payload := []byte(`{"event":"submitted"}`)
 	token := newTokenWithClaims(map[string]any{
 		"participant_did": "did:example:source",
 		"workstream_id":   "wstr-injected",
@@ -124,13 +145,15 @@ func TestClientSubmitTransactionWithInjectedTokenProvider(t *testing.T) {
 	var signAuth string
 	var submitAuth string
 	var captured transactionSubmission
+	handlerErrors := &handlerErrorRecorder{}
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/token":
-			t.Fatalf("token endpoint should not be called in injected-token mode")
+			handlerErrors.Errorf("token endpoint should not be called in injected-token mode")
+			http.Error(w, "unexpected token request", http.StatusInternalServerError)
 		case "/v1/interactions":
-			require.Equal(t, "Bearer "+token, r.Header.Get("Authorization"))
+			assert.Equal(handlerErrors, "Bearer "+token, r.Header.Get("Authorization"))
 			payload := map[string]any{
 				"data": []map[string]any{{
 					"id":                  "intr-injected",
@@ -139,20 +162,20 @@ func TestClientSubmitTransactionWithInjectedTokenProvider(t *testing.T) {
 					"targetParticipantId": "participant-tgt",
 				}},
 			}
-			require.NoError(t, json.NewEncoder(w).Encode(payload))
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(payload))
 		case "/v1/participants":
-			require.Equal(t, "Bearer "+token, r.Header.Get("Authorization"))
+			assert.Equal(handlerErrors, "Bearer "+token, r.Header.Get("Authorization"))
 			payload := map[string]any{
 				"data": []map[string]any{
 					{"id": "participant-src", "did": "did:example:source"},
 					{"id": "participant-tgt", "did": "did:example:target"},
 				},
 			}
-			require.NoError(t, json.NewEncoder(w).Encode(payload))
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(payload))
 		case "/v1/dids/self/sign":
 			signAuth = r.Header.Get("Authorization")
-			require.Equal(t, "Bearer "+token, signAuth)
-			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			assert.Equal(handlerErrors, "Bearer "+token, signAuth)
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(map[string]any{
 				"signature": map[string]any{
 					"algorithm": operon.AlgorithmEd25519,
 					"value":     "injected-signature",
@@ -161,20 +184,33 @@ func TestClientSubmitTransactionWithInjectedTokenProvider(t *testing.T) {
 			}))
 		case "/v1/transactions":
 			submitAuth = r.Header.Get("Authorization")
-			require.Equal(t, "Bearer "+token, submitAuth)
+			assert.Equal(handlerErrors, "Bearer "+token, submitAuth)
 			body, err := io.ReadAll(r.Body)
-			require.NoError(t, err)
+			if !assert.NoError(handlerErrors, err) {
+				http.Error(w, "read request", http.StatusInternalServerError)
+				return
+			}
 			var bodyMap map[string]any
-			require.NoError(t, json.Unmarshal(body, &bodyMap))
-			require.NotContains(t, bodyMap, "payloadData")
-			require.NotContains(t, bodyMap, "sourceCode")
-			require.NotContains(t, bodyMap, "stateSourceCode")
-			require.NotContains(t, bodyMap, "stateId")
-			require.NotContains(t, bodyMap, "stateLabel")
-			require.NoError(t, json.Unmarshal(body, &captured))
+			if !assert.NoError(handlerErrors, json.Unmarshal(body, &bodyMap)) {
+				http.Error(w, "decode request", http.StatusInternalServerError)
+				return
+			}
+			assert.NotContains(handlerErrors, bodyMap, "payloadData")
+			assert.Contains(handlerErrors, bodyMap, "payloadHash")
+			assert.Equal(handlerErrors, expectedPayloadHash, bodyMap["payloadHash"])
+			assert.NotContains(handlerErrors, bodyMap, "sourceCode")
+			assert.NotContains(handlerErrors, bodyMap, "stateSourceCode")
+			assert.NotContains(handlerErrors, bodyMap, "sourceResourceType")
+			assert.NotContains(handlerErrors, bodyMap, "sourceResourceId")
+			assert.NotContains(handlerErrors, bodyMap, "stateId")
+			assert.NotContains(handlerErrors, bodyMap, "stateLabel")
+			if !assert.NoError(handlerErrors, json.Unmarshal(body, &captured)) {
+				http.Error(w, "decode transaction", http.StatusInternalServerError)
+				return
+			}
 
 			now := time.Now().UTC()
-			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(map[string]any{
 				"id":            "txn-injected",
 				"correlationId": captured.CorrelationID,
 				"workstreamId":  captured.WorkstreamID,
@@ -189,7 +225,8 @@ func TestClientSubmitTransactionWithInjectedTokenProvider(t *testing.T) {
 				"updatedAt":     now,
 			}))
 		default:
-			t.Fatalf("unexpected path: %s", r.URL.Path)
+			handlerErrors.Errorf("unexpected path: %s", r.URL.Path)
+			http.Error(w, "unexpected path", http.StatusNotFound)
 		}
 	})
 
@@ -202,8 +239,9 @@ func TestClientSubmitTransactionWithInjectedTokenProvider(t *testing.T) {
 	txn, err := client.SubmitTransaction(ctx, operon.TransactionRequest{
 		CorrelationID: "corr-injected",
 		InteractionID: "intr-injected",
-		Payload:       []byte(`{"event":"submitted"}`),
+		Payload:       payload,
 	})
+	require.Empty(t, handlerErrors.Messages())
 	require.NoError(t, err)
 	require.Equal(t, "txn-injected", txn.ID)
 	require.Equal(t, "wstr-injected", captured.WorkstreamID)
@@ -213,29 +251,43 @@ func TestClientSubmitTransactionWithInjectedTokenProvider(t *testing.T) {
 }
 
 func TestClientSubmitTransactionUsesSameInjectedTokenForSignAndSubmit(t *testing.T) {
-	tokens := make([]operon.Token, 0, 4)
-	for i := 1; i <= 4; i++ {
-		value := newTokenWithClaims(map[string]any{
-			"participant_did": "did:example:source",
-			"workstream_id":   "wstr-injected",
-			"token_index":     i,
-		})
-		tokens = append(tokens, operon.Token{
-			AccessToken:    value,
-			ExpiresAt:      time.Now().Add(time.Hour),
+	const expectedPayloadHash = "I59Z7VXnN8dxR89VrQwbAwttfudIp0JpUvm4UtWpNeU"
+	initialToken := operon.Token{
+		AccessToken:    "initial-token",
+		ParticipantDID: "did:example:source",
+		WorkstreamID:   "wstr-injected",
+	}
+	referenceToken := operon.Token{
+		AccessToken:    "reference-token",
+		ParticipantDID: "did:example:source",
+		WorkstreamID:   "wstr-injected",
+	}
+	operationToken := operon.Token{
+		AccessToken:    "operation-token",
+		ParticipantDID: "did:example:source",
+		WorkstreamID:   "wstr-injected",
+	}
+	provider := &rotatingTokenProvider{tokens: []operon.Token{
+		initialToken,
+		referenceToken,
+		operationToken,
+		{
+			AccessToken:    "unexpected-extra-token",
 			ParticipantDID: "did:example:source",
 			WorkstreamID:   "wstr-injected",
-		})
-	}
-	provider := &rotatingTokenProvider{tokens: tokens}
+		},
+	}}
 
 	var signAuth string
 	var submitAuth string
+	handlerErrors := &handlerErrorRecorder{}
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/interactions":
-			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			assert.Equal(handlerErrors, int32(2), provider.calls.Load())
+			assert.Equal(handlerErrors, "Bearer "+referenceToken.AccessToken, r.Header.Get("Authorization"))
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(map[string]any{
 				"data": []map[string]any{{
 					"id":                  "intr-injected",
 					"workstreamId":        "wstr-injected",
@@ -244,26 +296,42 @@ func TestClientSubmitTransactionUsesSameInjectedTokenForSignAndSubmit(t *testing
 				}},
 			}))
 		case "/v1/participants":
-			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			assert.Equal(handlerErrors, int32(2), provider.calls.Load())
+			assert.Equal(handlerErrors, "Bearer "+referenceToken.AccessToken, r.Header.Get("Authorization"))
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(map[string]any{
 				"data": []map[string]any{
 					{"id": "participant-src", "did": "did:example:source"},
 					{"id": "participant-tgt", "did": "did:example:target"},
 				},
 			}))
 		case "/v1/dids/self/sign":
+			assert.Equal(handlerErrors, int32(3), provider.calls.Load())
 			signAuth = r.Header.Get("Authorization")
-			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			assert.Equal(handlerErrors, "Bearer "+operationToken.AccessToken, signAuth)
+			var body map[string]string
+			if !assert.NoError(handlerErrors, json.NewDecoder(r.Body).Decode(&body)) {
+				http.Error(w, "decode signing request", http.StatusInternalServerError)
+				return
+			}
+			assert.Equal(handlerErrors, expectedPayloadHash, body["payloadHash"])
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(map[string]any{
 				"signature": map[string]any{
 					"algorithm": operon.AlgorithmEd25519,
 					"value":     "same-token-signature",
 				},
 			}))
 		case "/v1/transactions":
+			assert.Equal(handlerErrors, int32(3), provider.calls.Load())
 			submitAuth = r.Header.Get("Authorization")
+			assert.Equal(handlerErrors, "Bearer "+operationToken.AccessToken, submitAuth)
 			var captured transactionSubmission
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&captured))
+			if !assert.NoError(handlerErrors, json.NewDecoder(r.Body).Decode(&captured)) {
+				http.Error(w, "decode transaction request", http.StatusInternalServerError)
+				return
+			}
+			assert.Equal(handlerErrors, expectedPayloadHash, captured.PayloadHash)
 			now := time.Now().UTC()
-			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(map[string]any{
 				"id":            "txn-same-token",
 				"correlationId": captured.CorrelationID,
 				"workstreamId":  captured.WorkstreamID,
@@ -278,7 +346,91 @@ func TestClientSubmitTransactionUsesSameInjectedTokenForSignAndSubmit(t *testing
 				"updatedAt":     now,
 			}))
 		default:
-			t.Fatalf("unexpected path: %s", r.URL.Path)
+			handlerErrors.Errorf("unexpected path: %s", r.URL.Path)
+			http.Error(w, "unexpected path", http.StatusNotFound)
+		}
+	})
+
+	client, cleanup := newTestClient(t, handler, operon.Config{TokenProvider: provider})
+	defer cleanup()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	require.NoError(t, client.Init(ctx))
+	require.Equal(t, int32(1), provider.calls.Load())
+
+	interactions, err := client.Interactions(ctx)
+	require.Empty(t, handlerErrors.Messages())
+	require.NoError(t, err)
+	require.Len(t, interactions, 1)
+	require.Equal(t, int32(2), provider.calls.Load())
+
+	_, err = client.SubmitTransaction(ctx, operon.TransactionRequest{
+		CorrelationID: "corr-same-token",
+		InteractionID: "intr-injected",
+		Payload:       []byte("payload"),
+	})
+	require.Empty(t, handlerErrors.Messages())
+	require.NoError(t, err)
+	require.Equal(t, int32(3), provider.calls.Load())
+	require.Equal(t, "Bearer "+operationToken.AccessToken, signAuth)
+	require.Equal(t, "Bearer "+operationToken.AccessToken, submitAuth)
+}
+
+func TestClientSubmitTransactionRejectsMissingDIDOnCurrentOperationToken(t *testing.T) {
+	provider := &rotatingTokenProvider{tokens: []operon.Token{
+		{
+			AccessToken:    "initial-token",
+			ParticipantDID: "did:example:initial",
+			WorkstreamID:   "wstr-injected",
+		},
+		{
+			AccessToken:    "reference-token",
+			ParticipantDID: "did:example:reference",
+			WorkstreamID:   "wstr-injected",
+		},
+		{
+			AccessToken:  "operation-token-without-did",
+			WorkstreamID: "wstr-injected",
+		},
+	}}
+	var signCalls atomic.Int32
+	var submitCalls atomic.Int32
+	handlerErrors := &handlerErrorRecorder{}
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/interactions":
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{{
+					"id":                  "intr-current-token",
+					"workstreamId":        "wstr-injected",
+					"sourceParticipantId": "participant-src",
+					"targetParticipantId": "participant-tgt",
+				}},
+			}))
+		case "/v1/participants":
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"id": "participant-src", "did": "did:example:source"},
+					{"id": "participant-tgt", "did": "did:example:target"},
+				},
+			}))
+		case "/v1/dids/self/sign":
+			signCalls.Add(1)
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(map[string]any{
+				"signature": map[string]any{
+					"algorithm": operon.AlgorithmEd25519,
+					"value":     "unexpected-signature",
+				},
+			}))
+		case "/v1/transactions":
+			submitCalls.Add(1)
+			w.WriteHeader(http.StatusCreated)
+		default:
+			handlerErrors.Errorf("unexpected path: %s", r.URL.Path)
+			http.Error(w, "unexpected path", http.StatusNotFound)
 		}
 	})
 
@@ -289,13 +441,14 @@ func TestClientSubmitTransactionUsesSameInjectedTokenForSignAndSubmit(t *testing
 	defer cancel()
 
 	_, err := client.SubmitTransaction(ctx, operon.TransactionRequest{
-		CorrelationID: "corr-same-token",
-		InteractionID: "intr-injected",
+		CorrelationID: "corr-current-token",
+		InteractionID: "intr-current-token",
 		Payload:       []byte("payload"),
 	})
-	require.NoError(t, err)
-	require.NotEmpty(t, signAuth)
-	require.Equal(t, signAuth, submitAuth)
+	require.Empty(t, handlerErrors.Messages())
+	require.ErrorContains(t, err, "participant DID unavailable on access token")
+	require.Equal(t, int32(0), signCalls.Load())
+	require.Equal(t, int32(0), submitCalls.Load())
 }
 
 func TestClientSubmitTransactionWithInjectedTokenRequiresParticipantDIDForSelfSigning(t *testing.T) {
@@ -360,17 +513,19 @@ func TestClientSubmitTransactionWithInjectedTokenRequiresParticipantDIDForSelfSi
 }
 
 func TestClientSubmitTransactionWithSelfSigning(t *testing.T) {
+	const expectedPayloadHash = "uU0nuZNNPgilLlLX2n2r-sSE7-N6U4DukIj3rOLvzek"
 	var tokenCalls int32
 	var captured transactionSubmission
+	handlerErrors := &handlerErrorRecorder{}
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/token":
 			atomic.AddInt32(&tokenCalls, 1)
 			resp := tokenResponse{AccessToken: newToken("did:example:source"), TokenType: "Bearer", ExpiresIn: 3600}
-			require.NoError(t, json.NewEncoder(w).Encode(resp))
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(resp))
 		case "/v1/interactions":
-			require.Equal(t, "Bearer "+newToken("did:example:source"), r.Header.Get("Authorization"))
+			assert.Equal(handlerErrors, "Bearer "+newToken("did:example:source"), r.Header.Get("Authorization"))
 			payload := map[string]any{
 				"data": []map[string]any{
 					{
@@ -381,7 +536,7 @@ func TestClientSubmitTransactionWithSelfSigning(t *testing.T) {
 					},
 				},
 			}
-			require.NoError(t, json.NewEncoder(w).Encode(payload))
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(payload))
 		case "/v1/participants":
 			payload := map[string]any{
 				"data": []map[string]any{
@@ -389,14 +544,18 @@ func TestClientSubmitTransactionWithSelfSigning(t *testing.T) {
 					{"id": "participant-tgt", "did": "did:example:target"},
 				},
 			}
-			require.NoError(t, json.NewEncoder(w).Encode(payload))
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(payload))
 		case "/v1/dids/self/sign":
-			require.Equal(t, http.MethodPost, r.Method)
-			require.Equal(t, "Bearer "+newToken("did:example:source"), r.Header.Get("Authorization"))
+			assert.Equal(handlerErrors, http.MethodPost, r.Method)
+			assert.Equal(handlerErrors, "Bearer "+newToken("did:example:source"), r.Header.Get("Authorization"))
 
 			var requestBody map[string]string
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&requestBody))
-			require.Equal(t, "SHA-256", requestBody["hashAlgorithm"])
+			if !assert.NoError(handlerErrors, json.NewDecoder(r.Body).Decode(&requestBody)) {
+				http.Error(w, "decode signing request", http.StatusInternalServerError)
+				return
+			}
+			assert.Equal(handlerErrors, "SHA-256", requestBody["hashAlgorithm"])
+			assert.Equal(handlerErrors, expectedPayloadHash, requestBody["payloadHash"])
 
 			payload := map[string]any{
 				"signature": map[string]any{
@@ -405,20 +564,31 @@ func TestClientSubmitTransactionWithSelfSigning(t *testing.T) {
 					"keyId":     "did:example:source#keys-1",
 				},
 			}
-			require.NoError(t, json.NewEncoder(w).Encode(payload))
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(payload))
 		case "/v1/transactions":
-			require.Equal(t, http.MethodPost, r.Method)
-			require.Equal(t, "application/json", r.Header.Get("Content-Type"))
+			assert.Equal(handlerErrors, http.MethodPost, r.Method)
+			assert.Equal(handlerErrors, "application/json", r.Header.Get("Content-Type"))
 
 			payloadBytes, err := io.ReadAll(r.Body)
-			require.NoError(t, err)
+			if !assert.NoError(handlerErrors, err) {
+				http.Error(w, "read transaction request", http.StatusInternalServerError)
+				return
+			}
 
 			var payloadMap map[string]any
-			require.NoError(t, json.Unmarshal(payloadBytes, &payloadMap))
+			if !assert.NoError(handlerErrors, json.Unmarshal(payloadBytes, &payloadMap)) {
+				http.Error(w, "decode transaction request", http.StatusInternalServerError)
+				return
+			}
 			_, hasPayloadData := payloadMap["payloadData"]
-			require.False(t, hasPayloadData, "payloadData must not be transmitted")
+			assert.False(handlerErrors, hasPayloadData, "payloadData must not be transmitted")
+			assert.Contains(handlerErrors, payloadMap, "payloadHash")
+			assert.Equal(handlerErrors, expectedPayloadHash, payloadMap["payloadHash"])
 
-			require.NoError(t, json.Unmarshal(payloadBytes, &captured))
+			if !assert.NoError(handlerErrors, json.Unmarshal(payloadBytes, &captured)) {
+				http.Error(w, "decode captured transaction", http.StatusInternalServerError)
+				return
+			}
 
 			now := time.Now().UTC()
 			response := map[string]any{
@@ -439,9 +609,10 @@ func TestClientSubmitTransactionWithSelfSigning(t *testing.T) {
 				"createdAt":   now,
 				"updatedAt":   now,
 			}
-			require.NoError(t, json.NewEncoder(w).Encode(response))
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(response))
 		default:
-			t.Fatalf("unexpected path: %s", r.URL.Path)
+			handlerErrors.Errorf("unexpected path: %s", r.URL.Path)
+			http.Error(w, "unexpected path", http.StatusNotFound)
 		}
 	})
 
@@ -461,6 +632,7 @@ func TestClientSubmitTransactionWithSelfSigning(t *testing.T) {
 	req.ActiveTimeSeconds = &activeTimeSeconds
 
 	txn, err := client.SubmitTransaction(ctx, req)
+	require.Empty(t, handlerErrors.Messages())
 	require.NoError(t, err)
 	require.Equal(t, "txn-123", txn.ID)
 	require.Equal(t, "received", txn.Status)
@@ -479,11 +651,13 @@ func TestClientSubmitTransactionWithSelfSigning(t *testing.T) {
 }
 
 func TestClientSubmitTransactionWithManualSignature(t *testing.T) {
+	const expectedPayloadHash = "I59Z7VXnN8dxR89VrQwbAwttfudIp0JpUvm4UtWpNeU"
+	handlerErrors := &handlerErrorRecorder{}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/token":
 			resp := tokenResponse{AccessToken: newToken("did:example:source"), TokenType: "Bearer", ExpiresIn: 3600}
-			require.NoError(t, json.NewEncoder(w).Encode(resp))
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(resp))
 		case "/v1/interactions":
 			payload := map[string]any{
 				"data": []map[string]any{
@@ -495,7 +669,7 @@ func TestClientSubmitTransactionWithManualSignature(t *testing.T) {
 					},
 				},
 			}
-			require.NoError(t, json.NewEncoder(w).Encode(payload))
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(payload))
 		case "/v1/participants":
 			payload := map[string]any{
 				"data": []map[string]any{
@@ -503,36 +677,48 @@ func TestClientSubmitTransactionWithManualSignature(t *testing.T) {
 					{"id": "participant-tgt", "did": "did:example:target"},
 				},
 			}
-			require.NoError(t, json.NewEncoder(w).Encode(payload))
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(payload))
 		case "/v1/transactions":
 			bodyBytes, err := io.ReadAll(r.Body)
-			require.NoError(t, err)
+			if !assert.NoError(handlerErrors, err) {
+				http.Error(w, "read transaction request", http.StatusInternalServerError)
+				return
+			}
 			var bodyMap map[string]any
-			require.NoError(t, json.Unmarshal(bodyBytes, &bodyMap))
-			require.NotContains(t, bodyMap, "sourceCode")
-			require.NotContains(t, bodyMap, "stateSourceCode")
+			if !assert.NoError(handlerErrors, json.Unmarshal(bodyBytes, &bodyMap)) {
+				http.Error(w, "decode transaction request", http.StatusInternalServerError)
+				return
+			}
+			assert.NotContains(handlerErrors, bodyMap, "sourceCode")
+			assert.NotContains(handlerErrors, bodyMap, "stateSourceCode")
+			assert.Contains(handlerErrors, bodyMap, "payloadHash")
+			assert.Equal(handlerErrors, expectedPayloadHash, bodyMap["payloadHash"])
 
 			var body transactionSubmission
-			require.NoError(t, json.Unmarshal(bodyBytes, &body))
-			require.Equal(t, "manual-signature", body.Signature.Value)
-			require.Equal(t, "stat-review", body.StateID)
-			require.Empty(t, body.StateLabel)
-			require.Equal(t, 15, body.ROIBaseCost)
-			require.Equal(t, 7, body.ROIBaseTime)
-			require.Equal(t, 4, body.ROICostSaving)
-			require.Equal(t, 2, body.ROITimeSaving)
-			require.Equal(t, "agent-42", body.ActorExternalID)
-			require.Equal(t, "Agent Smith", body.ActorExternalDisplayName)
-			require.Equal(t, "salesforce", body.ActorExternalSource)
-			require.Equal(t, "owner-77", body.AssigneeExternalID)
-			require.Equal(t, "Owner Jones", body.AssigneeExternalDisplayName)
-			require.Equal(t, "salesforce", body.AssigneeExternalSource)
-			require.Equal(t, "cust-1", body.CustomerID)
-			require.Equal(t, "wksp-1", body.WorkspaceID)
-			require.Equal(t, "user-1", body.CreatedBy)
-			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"id": "txn-456", "status": "received", "correlationId": body.CorrelationID, "workstreamId": body.WorkstreamID, "interactionId": body.InteractionID, "sourceDid": body.SourceDID, "targetDid": body.TargetDID, "stateId": body.StateID, "stateLabel": "Review", "timestamp": time.Now(), "createdAt": time.Now(), "updatedAt": time.Now(), "signature": map[string]any{"algorithm": body.Signature.Algorithm, "value": body.Signature.Value}}))
+			if !assert.NoError(handlerErrors, json.Unmarshal(bodyBytes, &body)) {
+				http.Error(w, "decode captured transaction", http.StatusInternalServerError)
+				return
+			}
+			assert.Equal(handlerErrors, "manual-signature", body.Signature.Value)
+			assert.Equal(handlerErrors, "stat-review", body.StateID)
+			assert.Empty(handlerErrors, body.StateLabel)
+			assert.Equal(handlerErrors, 15, body.ROIBaseCost)
+			assert.Equal(handlerErrors, 7, body.ROIBaseTime)
+			assert.Equal(handlerErrors, 4, body.ROICostSaving)
+			assert.Equal(handlerErrors, 2, body.ROITimeSaving)
+			assert.Equal(handlerErrors, "agent-42", body.ActorExternalID)
+			assert.Equal(handlerErrors, "Agent Smith", body.ActorExternalDisplayName)
+			assert.Equal(handlerErrors, "salesforce", body.ActorExternalSource)
+			assert.Equal(handlerErrors, "owner-77", body.AssigneeExternalID)
+			assert.Equal(handlerErrors, "Owner Jones", body.AssigneeExternalDisplayName)
+			assert.Equal(handlerErrors, "salesforce", body.AssigneeExternalSource)
+			assert.Equal(handlerErrors, "cust-1", body.CustomerID)
+			assert.Equal(handlerErrors, "wksp-1", body.WorkspaceID)
+			assert.Equal(handlerErrors, "user-1", body.CreatedBy)
+			assert.NoError(handlerErrors, json.NewEncoder(w).Encode(map[string]any{"id": "txn-456", "status": "received", "correlationId": body.CorrelationID, "workstreamId": body.WorkstreamID, "interactionId": body.InteractionID, "sourceDid": body.SourceDID, "targetDid": body.TargetDID, "stateId": body.StateID, "stateLabel": "Review", "timestamp": time.Now(), "createdAt": time.Now(), "updatedAt": time.Now(), "signature": map[string]any{"algorithm": body.Signature.Algorithm, "value": body.Signature.Value}}))
 		default:
-			t.Fatalf("unexpected path: %s", r.URL.Path)
+			handlerErrors.Errorf("unexpected path: %s", r.URL.Path)
+			http.Error(w, "unexpected path", http.StatusNotFound)
 		}
 	})
 
@@ -571,6 +757,7 @@ func TestClientSubmitTransactionWithManualSignature(t *testing.T) {
 	}
 
 	txn, err := client.SubmitTransaction(ctx, req)
+	require.Empty(t, handlerErrors.Messages())
 	require.NoError(t, err)
 	require.Equal(t, "txn-456", txn.ID)
 	require.Equal(t, "stat-review", txn.StateID)
@@ -696,6 +883,41 @@ func TestGenerateSignatureHeadersRequiresParticipantDID(t *testing.T) {
 
 	_, err := client.GenerateSignatureHeaders(ctx, []byte("payload"), "")
 	require.Error(t, err)
+}
+
+func TestGenerateSignatureHeadersRejectsMissingDIDOnCurrentOperationToken(t *testing.T) {
+	provider := &rotatingTokenProvider{tokens: []operon.Token{
+		{AccessToken: "initial-token", ParticipantDID: "did:example:initial"},
+		{AccessToken: "operation-token-without-did"},
+	}}
+	var signCalls atomic.Int32
+	handlerErrors := &handlerErrorRecorder{}
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/dids/self/sign" {
+			handlerErrors.Errorf("unexpected path: %s", r.URL.Path)
+			http.Error(w, "unexpected path", http.StatusNotFound)
+			return
+		}
+		signCalls.Add(1)
+		assert.NoError(handlerErrors, json.NewEncoder(w).Encode(map[string]any{
+			"signature": map[string]any{
+				"algorithm": operon.AlgorithmEd25519,
+				"value":     "unexpected-signature",
+			},
+		}))
+	})
+
+	client, cleanup := newTestClient(t, handler, operon.Config{TokenProvider: provider})
+	defer cleanup()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	_, err := client.GenerateSignatureHeaders(ctx, []byte("payload"), "")
+	require.Empty(t, handlerErrors.Messages())
+	require.ErrorContains(t, err, "participant DID unavailable on access token")
+	require.Equal(t, int32(0), signCalls.Load())
 }
 
 func TestValidateSignatureHeadersSuccess(t *testing.T) {

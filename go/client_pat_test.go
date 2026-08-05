@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	operon "github.com/operon-cloud/operon-sdk/go"
@@ -70,43 +71,60 @@ func TestSignHashWithPATAPIFailure(t *testing.T) {
 }
 
 func TestSubmitTransactionWithPATSuccess(t *testing.T) {
+	const expectedPayloadHash = "hAsnFFCtdjc0TjjQWL0LyKHwnz5rZsschA1YWUVUcB4"
+	handlerErrors := &handlerErrorRecorder{}
 	pat := newTokenWithClaims(map[string]any{
 		"participant_did": "did:example:source",
 		"workstream_id":   "channel-123",
 	})
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/v1/transactions", r.URL.Path)
-		require.Equal(t, http.MethodPost, r.Method)
-		require.Equal(t, "Bearer "+pat, r.Header.Get("Authorization"))
+		assert.Equal(handlerErrors, "/v1/transactions", r.URL.Path)
+		assert.Equal(handlerErrors, http.MethodPost, r.Method)
+		assert.Equal(handlerErrors, "Bearer "+pat, r.Header.Get("Authorization"))
 
 		payloadBytes, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
+		if !assert.NoError(handlerErrors, err) {
+			http.Error(w, "read transaction request", http.StatusInternalServerError)
+			return
+		}
 
 		var body map[string]any
-		require.NoError(t, json.Unmarshal(payloadBytes, &body))
+		if !assert.NoError(handlerErrors, json.Unmarshal(payloadBytes, &body)) {
+			http.Error(w, "decode transaction request", http.StatusInternalServerError)
+			return
+		}
 		_, hasPayloadData := body["payloadData"]
-		require.False(t, hasPayloadData, "payloadData must not be transmitted")
-		require.Equal(t, "channel-123", body["workstreamId"])
-		require.Equal(t, "interaction-xyz", body["interactionId"])
-		require.Equal(t, "did:example:source", body["sourceDid"])
-		require.Equal(t, "did:example:target", body["targetDid"])
-		require.Equal(t, float64(11), body["roiBaseCost"])
-		require.Equal(t, float64(9), body["roiBaseTime"])
-		require.Equal(t, float64(5), body["roiCostSaving"])
-		require.Equal(t, float64(3), body["roiTimeSaving"])
-		require.Equal(t, "agent-7", body["actorExternalId"])
-		require.Equal(t, "Agent Seven", body["actorExternalDisplayName"])
-		require.Equal(t, "crm", body["actorExternalSource"])
-		require.Equal(t, "owner-8", body["assigneeExternalId"])
-		require.Equal(t, "Owner Eight", body["assigneeExternalDisplayName"])
-		require.Equal(t, "crm", body["assigneeExternalSource"])
-		require.Equal(t, "cust-2", body["customerId"])
-		require.Equal(t, "wksp-2", body["workspaceId"])
-		require.Equal(t, "user-2", body["createdBy"])
-		require.Equal(t, "signed", body["signature"].(map[string]any)["value"])
+		assert.False(handlerErrors, hasPayloadData, "payloadData must not be transmitted")
+		assert.Contains(handlerErrors, body, "payloadHash")
+		assert.Equal(handlerErrors, expectedPayloadHash, body["payloadHash"])
+		assert.NotContains(handlerErrors, body, "sourceCode")
+		assert.NotContains(handlerErrors, body, "sourceResourceType")
+		assert.NotContains(handlerErrors, body, "sourceResourceId")
+		assert.Equal(handlerErrors, "channel-123", body["workstreamId"])
+		assert.Equal(handlerErrors, "interaction-xyz", body["interactionId"])
+		assert.Equal(handlerErrors, "did:example:source", body["sourceDid"])
+		assert.Equal(handlerErrors, "did:example:target", body["targetDid"])
+		assert.Equal(handlerErrors, float64(11), body["roiBaseCost"])
+		assert.Equal(handlerErrors, float64(9), body["roiBaseTime"])
+		assert.Equal(handlerErrors, float64(5), body["roiCostSaving"])
+		assert.Equal(handlerErrors, float64(3), body["roiTimeSaving"])
+		assert.Equal(handlerErrors, "agent-7", body["actorExternalId"])
+		assert.Equal(handlerErrors, "Agent Seven", body["actorExternalDisplayName"])
+		assert.Equal(handlerErrors, "crm", body["actorExternalSource"])
+		assert.Equal(handlerErrors, "owner-8", body["assigneeExternalId"])
+		assert.Equal(handlerErrors, "Owner Eight", body["assigneeExternalDisplayName"])
+		assert.Equal(handlerErrors, "crm", body["assigneeExternalSource"])
+		assert.Equal(handlerErrors, "cust-2", body["customerId"])
+		assert.Equal(handlerErrors, "wksp-2", body["workspaceId"])
+		assert.Equal(handlerErrors, "user-2", body["createdBy"])
+		assert.Equal(handlerErrors, float64(0), body["activeTimeSeconds"])
+		signature, ok := body["signature"].(map[string]any)
+		if assert.True(handlerErrors, ok, "signature must be an object") {
+			assert.Equal(handlerErrors, "signed", signature["value"])
+		}
 
-		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+		assert.NoError(handlerErrors, json.NewEncoder(w).Encode(map[string]any{
 			"id":            "txn-123",
 			"correlationId": "corr-1",
 			"workstreamId":  "channel-123",
@@ -119,12 +137,13 @@ func TestSubmitTransactionWithPATSuccess(t *testing.T) {
 				"value":     "signed",
 				"keyId":     "did:example:source#keys-1",
 			},
-			"payloadHash": "hAsnFFCtdjc0TjjQWL0LyKHwnz5rZsschA1YWUVUcB4",
+			"payloadHash": expectedPayloadHash,
 			"status":      "received",
 		}))
 	}))
 	defer server.Close()
 
+	activeTimeSeconds := 0
 	req := operon.TransactionRequest{
 		CorrelationID:               "corr-1",
 		WorkstreamID:                "channel-123",
@@ -135,6 +154,7 @@ func TestSubmitTransactionWithPATSuccess(t *testing.T) {
 		ROIBaseTime:                 9,
 		ROICostSaving:               5,
 		ROITimeSaving:               3,
+		ActiveTimeSeconds:           &activeTimeSeconds,
 		ActorExternalID:             "agent-7",
 		ActorExternalDisplayName:    "Agent Seven",
 		ActorExternalSource:         "crm",
@@ -149,10 +169,11 @@ func TestSubmitTransactionWithPATSuccess(t *testing.T) {
 			Value:     "signed",
 			KeyID:     "did:example:source#keys-1",
 		},
-		PayloadHash: "hAsnFFCtdjc0TjjQWL0LyKHwnz5rZsschA1YWUVUcB4",
+		PayloadHash: expectedPayloadHash,
 	}
 
 	txn, err := operon.SubmitTransactionWithPAT(context.Background(), operon.ClientAPIConfig{BaseURL: server.URL}, pat, req)
+	require.Empty(t, handlerErrors.Messages())
 	require.NoError(t, err)
 	require.Equal(t, "txn-123", txn.ID)
 	require.Equal(t, "corr-1", txn.CorrelationID)
