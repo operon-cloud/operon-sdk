@@ -27,6 +27,7 @@ import {
   type WorkstreamInteractionsResponse,
   type WorkstreamParticipantsResponse
 } from './types.js';
+import { decodeWorkstream } from './workstreams.js';
 
 export interface ClientAPIConfig {
   baseUrl?: string;
@@ -264,7 +265,7 @@ export async function fetchWorkstream(
   }
 
   const body = (await response.json()) as Record<string, unknown>;
-  return deserializeWorkstream(body);
+  return decodeWorkstream(body);
 }
 
 /**
@@ -553,46 +554,6 @@ function deserializeTransaction(payload: Record<string, unknown>): Transaction {
     createdBy: asString(payload.createdBy),
     updatedBy: asString(payload.updatedBy),
     version: asNumber(payload.version)
-  };
-}
-
-function deserializeWorkstream(payload: Record<string, unknown>): Workstream {
-  return {
-    id: String(payload.id ?? ''),
-    createdAt: toDateOrUndefined(payload.createdAt),
-    updatedAt: toDateOrUndefined(payload.updatedAt),
-    createdBy: asString(payload.createdBy),
-    updatedBy: asString(payload.updatedBy),
-    version: asNumber(payload.version),
-    customerId: asString(payload.customerId),
-    workspaceId: asString(payload.workspaceId),
-    name: asString(payload.name),
-    description: asString(payload.description),
-    mode: asString(payload.mode),
-    type: asString(payload.type),
-    status: asString(payload.status),
-    states: Array.isArray(payload.states)
-      ? payload.states
-          .map((state) => {
-            if (!state || typeof state !== 'object') {
-              return undefined;
-            }
-            const value = state as Record<string, unknown>;
-            if (!value.id || !value.name) {
-              return undefined;
-            }
-            return {
-              id: String(value.id),
-              name: String(value.name),
-              status: asString(value.status)
-            };
-          })
-          .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
-      : undefined,
-    defaultStateId: asString(payload.defaultStateId),
-    interactionIds: asStringArray(payload.interactionIds),
-    hcsTestTopicId: asString(payload.hcsTestTopicId),
-    hcsLiveTopicId: asString(payload.hcsLiveTopicId)
   };
 }
 

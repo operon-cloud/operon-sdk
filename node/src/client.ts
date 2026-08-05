@@ -1,3 +1,4 @@
+import { InjectedTokenManager } from './auth/provider.js';
 import { ClientCredentialsManager, type TokenManager } from './auth/token-manager.js';
 import { Registry } from './catalog/registry.js';
 import { createConfig, type OperonConfig, type OperonConfigInput } from './config.js';
@@ -17,6 +18,7 @@ import {
 import {
   buildKeyId,
   canonicalSigningAlgorithm,
+  type AccessToken,
   type InteractionSummary,
   type OperonHeaders,
   type ParticipantSummary,
@@ -31,6 +33,7 @@ import {
   type WorkstreamParticipant,
   type WorkstreamParticipantsResponse,
 } from './types.js';
+import { decodeWorkstream } from './workstreams.js';
 
 interface TransactionResponse {
   id: string;
@@ -143,8 +146,10 @@ export class OperonClient {
    * @param input Either raw {@link OperonConfigInput} or a pre-built {@link OperonConfig}.
    */
   constructor(input: OperonConfig | OperonConfigInput) {
-    this.config = isOperonConfig(input) ? input : createConfig(input);
-    this.tokens = new ClientCredentialsManager(this.config);
+    this.config = createConfig(input);
+    this.tokens = this.config.tokenProvider
+      ? new InjectedTokenManager(this.config.tokenProvider)
+      : new ClientCredentialsManager(this.config);
     if (this.config.disableSelfSign) {
       this.signer = new DisabledSigner();
       this.selfSigning = false;
@@ -188,6 +193,10 @@ export class OperonClient {
     request: TransactionRequest,
     options: SubmitTransactionOptions = {},
   ): Promise<Transaction> {
+    if ((request.activeTimeSeconds ?? 0) < 0) {
+      throw new ValidationError('ActiveTimeSeconds cannot be negative');
+    }
+
     await this.init(options.signal);
 
     const req: TransactionRequest = {
@@ -203,7 +212,7 @@ export class OperonClient {
     req.payloadHash = payloadHash;
 
     const token = await this.tokenValue(options.signal);
-    const signature = await this.resolveSignature(token.accessToken, req, options.signal);
+    const signature = await this.resolveSignature(token, req, options.signal);
     req.signature = signature;
 
     validateTransactionRequestForSubmit(req);
@@ -262,7 +271,7 @@ export class OperonClient {
       );
     }
 
-    const did = this.participantDid?.trim();
+    const did = token.participantDid?.trim();
     if (!did) {
       throw new ValidationError('participant DID unavailable on access token');
     }
@@ -389,7 +398,7 @@ export class OperonClient {
   ): Promise<Workstream> {
     await this.init(options.signal);
     const token = await this.tokenValue(options.signal);
-    const targetWorkstream = this.resolveWorkstreamId(workstreamId);
+    const targetWorkstream = this.resolveWorkstreamId(workstreamId, token.workstreamId);
 
     const response = await jsonRequest(this.config, {
       method: 'GET',
@@ -403,7 +412,7 @@ export class OperonClient {
     }
 
     const body = (await response.json()) as Record<string, unknown>;
-    return deserializeWorkstream(body);
+    return decodeWorkstream(body);
   }
 
   /**
@@ -415,7 +424,7 @@ export class OperonClient {
   ): Promise<WorkstreamInteractionsResponse> {
     await this.init(options.signal);
     const token = await this.tokenValue(options.signal);
-    const targetWorkstream = this.resolveWorkstreamId(workstreamId);
+    const targetWorkstream = this.resolveWorkstreamId(workstreamId, token.workstreamId);
 
     const response = await jsonRequest(this.config, {
       method: 'GET',
@@ -454,7 +463,7 @@ export class OperonClient {
   ): Promise<WorkstreamParticipantsResponse> {
     await this.init(options.signal);
     const token = await this.tokenValue(options.signal);
-    const targetWorkstream = this.resolveWorkstreamId(workstreamId);
+    const targetWorkstream = this.resolveWorkstreamId(workstreamId, token.workstreamId);
 
     const response = await jsonRequest(this.config, {
       method: 'GET',
@@ -491,21 +500,20 @@ export class OperonClient {
 
   private async tokenValue(signal?: AbortSignal) {
     const token = await this.tokens.token(signal);
-    if (token.participantDid?.trim()) {
-      this.participantDid = token.participantDid.trim();
-    }
-    if (token.workstreamId?.trim()) {
-      this.workstreamId = token.workstreamId.trim();
-    }
+    this.participantDid = token.participantDid?.trim() || undefined;
+    this.workstreamId = token.workstreamId?.trim() || undefined;
     return token;
   }
 
-  private resolveWorkstreamId(override?: string): string {
+  private resolveWorkstreamId(
+    override: string | undefined,
+    tokenWorkstreamId: string | undefined,
+  ): string {
     if (override?.trim()) {
       return override.trim();
     }
-    if (this.workstreamId?.trim()) {
-      return this.workstreamId.trim();
+    if (tokenWorkstreamId?.trim()) {
+      return tokenWorkstreamId.trim();
     }
     throw new ValidationError(
       'workstream ID is required: token not scoped to a workstream and no override provided',
@@ -552,11 +560,11 @@ export class OperonClient {
       return;
     }
 
-    const token = await this.tokens.token();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.config.sessionHeartbeatTimeoutMs);
 
     try {
+      const token = await this.tokens.token(controller.signal);
       const response = await this.config.fetchImpl(this.config.sessionHeartbeatUrl, {
         method: 'GET',
         headers: {
@@ -567,7 +575,7 @@ export class OperonClient {
 
       if (response.status === 401) {
         this.config.logger.warn?.('session heartbeat unauthorized; forcing token refresh');
-        await this.tokens.forceRefresh();
+        await this.tokens.forceRefresh(controller.signal);
         return;
       }
 
@@ -645,7 +653,7 @@ export class OperonClient {
   }
 
   private async resolveSignature(
-    token: string,
+    token: AccessToken,
     request: TransactionRequest,
     signal?: AbortSignal,
   ): Promise<Signature> {
@@ -661,8 +669,12 @@ export class OperonClient {
       throw new ValidationError('signature value is required when self signing disabled');
     }
 
+    if (!token.participantDid?.trim()) {
+      throw new ValidationError('participant DID unavailable on access token');
+    }
+
     const signingResult = await this.signer.sign(
-      token,
+      token.accessToken,
       request.payloadHash!,
       request.signature?.algorithm?.trim() || this.config.signingAlgorithm,
       signal,
@@ -820,10 +832,6 @@ export class OperonClient {
   }
 }
 
-function isOperonConfig(value: OperonConfig | OperonConfigInput): value is OperonConfig {
-  return (value as OperonConfig).fetchImpl !== undefined;
-}
-
 function deserializeTransaction(response: TransactionResponse): Transaction {
   const workstreamId = firstNonEmpty(response.workstreamId, response.channelId, '');
   return {
@@ -833,51 +841,6 @@ function deserializeTransaction(response: TransactionResponse): Transaction {
     timestamp: toDate(response.timestamp),
     createdAt: toDate(response.createdAt),
     updatedAt: toDate(response.updatedAt),
-  };
-}
-
-function deserializeWorkstream(payload: Record<string, unknown>): Workstream {
-  const createdAt = toDateOrUndefined(payload.createdAt);
-  const updatedAt = toDateOrUndefined(payload.updatedAt);
-
-  const states = Array.isArray(payload.states)
-    ? payload.states
-        .map((state) => {
-          if (!state || typeof state !== 'object') {
-            return undefined;
-          }
-          const value = state as Record<string, unknown>;
-          if (!value.id || !value.name) {
-            return undefined;
-          }
-          return {
-            id: String(value.id),
-            name: String(value.name),
-            status: asString(value.status),
-          };
-        })
-        .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
-    : undefined;
-
-  return {
-    id: String(payload.id ?? ''),
-    createdAt,
-    updatedAt,
-    createdBy: asString(payload.createdBy),
-    updatedBy: asString(payload.updatedBy),
-    version: asNumber(payload.version),
-    customerId: asString(payload.customerId),
-    workspaceId: asString(payload.workspaceId),
-    name: asString(payload.name),
-    description: asString(payload.description),
-    mode: asString(payload.mode),
-    type: asString(payload.type),
-    status: asString(payload.status),
-    states,
-    defaultStateId: asString(payload.defaultStateId),
-    interactionIds: asStringArray(payload.interactionIds),
-    hcsTestTopicId: asString(payload.hcsTestTopicId),
-    hcsLiveTopicId: asString(payload.hcsLiveTopicId),
   };
 }
 

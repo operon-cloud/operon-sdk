@@ -208,7 +208,10 @@ export interface ParticipantSummary {
 export interface WorkstreamState {
   id: string;
   name: string;
-  status?: string;
+  status: string;
+  sourceCode?: string;
+  slaClockStart: boolean;
+  slaClockStop: boolean;
 }
 
 export interface Workstream {
@@ -313,6 +316,7 @@ export interface SessionInfo {
 
 export interface TokenClaims {
   participantDid?: string;
+  participantName?: string;
   workstreamId?: string;
   channelId?: string;
   customerId?: string;
@@ -334,7 +338,7 @@ export interface TokenContext extends TokenClaims {}
 
 export interface AccessToken extends TokenContext {
   accessToken: string;
-  expiresAt: Date;
+  expiresAt?: Date;
 }
 
 export type FetchFunction = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;

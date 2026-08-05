@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
 import {
   DEFAULT_BASE_URL,
@@ -11,6 +11,22 @@ import {
 import { DEFAULT_SIGNING_ALGORITHM } from '../src/types.js';
 
 describe('createConfig', () => {
+  test('accepts provider-only authentication without applying credential defaults', () => {
+    const tokenProvider = {
+      token: vi.fn().mockResolvedValue({ accessToken: 'opaque-token' })
+    };
+    const fetchImpl = vi.fn();
+
+    const config = createConfig({ tokenProvider, fetchImpl });
+
+    expect(config.tokenProvider).toBe(tokenProvider);
+    expect(config.tokenUrl).toBeUndefined();
+    expect(config.clientId).toBeUndefined();
+    expect(config.clientSecret).toBeUndefined();
+    expect(config.scope).toBeUndefined();
+    expect(config.audience).toBeUndefined();
+  });
+
   test('fills defaults and preserves optional overrides', () => {
     const config = createConfig({
       clientId: 'm2mc-123',
@@ -63,10 +79,28 @@ describe('createConfig', () => {
     expect(config.sessionHeartbeatUrl).toBe('https://internal.example/heartbeat');
   });
 
-  test('requires client credentials', () => {
+  test('rejects no-auth and incomplete client credentials', () => {
+    expect(() => createConfig({})).toThrow('clientId is required');
     expect(() => createConfig({ clientId: '', clientSecret: '' })).toThrow('clientId is required');
     expect(() => createConfig({ clientId: 'id', clientSecret: '' })).toThrow(
       'clientSecret is required'
+    );
+  });
+
+  test.each([
+    ['clientId', { clientId: 'client' }],
+    ['clientSecret', { clientSecret: 'secret' }],
+    ['tokenUrl', { tokenUrl: 'https://auth.example.com/token' }],
+    ['scope', { scope: 'transactions:write' }],
+    ['audience', { audience: ['client-api'] }],
+    ['blank audience entry', { audience: [' '] }]
+  ])('rejects provider mode mixed with %s', (_field, credentialSetting) => {
+    const tokenProvider = {
+      token: vi.fn().mockResolvedValue({ accessToken: 'opaque-token' })
+    };
+
+    expect(() => createConfig({ tokenProvider, ...credentialSetting })).toThrow(
+      'tokenProvider cannot be used with client credential settings'
     );
   });
 

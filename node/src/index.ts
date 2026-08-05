@@ -32,6 +32,14 @@ export {
   HEADER_OPERON_SIGNATURE_ALGO
 } from './transactions.js';
 export { decodeTokenClaims } from './auth/claims.js';
+export { normalizeProviderToken, type TokenProvider } from './auth/provider.js';
+export {
+  activeWorkstreamStates,
+  defaultWorkstreamState,
+  findWorkstreamState,
+  findWorkstreamStateByName,
+  findWorkstreamStateBySourceCode
+} from './workstreams.js';
 export type {
   AccessToken,
   TransactionRequest,

@@ -3,6 +3,7 @@ import {
   canonicalSigningAlgorithm,
   type FetchFunction
 } from './types.js';
+import type { TokenProvider } from './auth/provider.js';
 
 /**
  * Production API base used when no override is supplied.
@@ -38,8 +39,9 @@ export interface Logger {
 export interface OperonConfigInput {
   baseUrl?: string;
   tokenUrl?: string;
-  clientId: string;
-  clientSecret: string;
+  clientId?: string;
+  clientSecret?: string;
+  tokenProvider?: TokenProvider;
   scope?: string;
   audience?: string[];
   httpTimeoutMs?: number;
@@ -56,13 +58,8 @@ export interface OperonConfigInput {
 /**
  * Fully validated configuration consumed by the SDK runtime.
  */
-export interface OperonConfig {
+export interface CommonOperonConfig {
   baseUrl: string;
-  tokenUrl: string;
-  clientId: string;
-  clientSecret: string;
-  scope?: string;
-  audience: string[];
   httpTimeoutMs: number;
   fetchImpl: FetchFunction;
   disableSelfSign: boolean;
@@ -73,6 +70,26 @@ export interface OperonConfig {
   sessionHeartbeatTimeoutMs: number;
   sessionHeartbeatUrl?: string;
 }
+
+export type ClientCredentialsConfig = CommonOperonConfig & {
+  tokenProvider?: never;
+  tokenUrl: string;
+  clientId: string;
+  clientSecret: string;
+  scope?: string;
+  audience: string[];
+};
+
+export type ProviderConfig = CommonOperonConfig & {
+  tokenProvider: TokenProvider;
+  tokenUrl?: never;
+  clientId?: never;
+  clientSecret?: never;
+  scope?: never;
+  audience?: never;
+};
+
+export type OperonConfig = ClientCredentialsConfig | ProviderConfig;
 
 const noopLogger: Logger = {
   debug: () => {},
@@ -117,22 +134,20 @@ function ensureURL(url: string, fieldName: string): string {
  * @param input Raw configuration provided by the SDK consumer.
  * @returns Fully validated configuration.
  */
+export function createConfig(
+  input: OperonConfigInput & {
+    tokenProvider?: never;
+    clientId: string;
+    clientSecret: string;
+  }
+): ClientCredentialsConfig;
+export function createConfig(input: OperonConfigInput): OperonConfig;
 export function createConfig(input: OperonConfigInput): OperonConfig {
   if (!input) {
     throw new Error('config cannot be null or undefined');
   }
 
-  const clientId = input.clientId?.trim();
-  const clientSecret = input.clientSecret?.trim();
-  if (!clientId) {
-    throw new Error('clientId is required');
-  }
-  if (!clientSecret) {
-    throw new Error('clientSecret is required');
-  }
-
   const baseUrl = ensureURL(trimAndRemoveTrailingSlash(input.baseUrl, DEFAULT_BASE_URL), 'baseUrl');
-  const tokenUrl = ensureURL(trimAndRemoveTrailingSlash(input.tokenUrl, DEFAULT_TOKEN_URL), 'tokenUrl');
 
   const httpTimeoutMs =
     input.httpTimeoutMs && input.httpTimeoutMs > 0 ? input.httpTimeoutMs : DEFAULT_HTTP_TIMEOUT_MS;
@@ -144,10 +159,6 @@ export function createConfig(input: OperonConfigInput): OperonConfig {
   if (!normalizedAlgorithm) {
     throw new Error(`unsupported signingAlgorithm ${requestedAlgorithm}`);
   }
-
-  const scope = input.scope?.trim() || undefined;
-  const audience =
-    input.audience?.map((aud) => aud.trim()).filter((aud) => aud.length > 0) ?? [];
 
   const interval = input.sessionHeartbeatIntervalMs ?? 0;
   if (interval < 0) {
@@ -170,13 +181,8 @@ export function createConfig(input: OperonConfigInput): OperonConfig {
     sessionHeartbeatUrl = ensureURL(rawHeartbeat, 'sessionHeartbeatUrl');
   }
 
-  return {
+  const common: CommonOperonConfig = {
     baseUrl,
-    tokenUrl,
-    clientId,
-    clientSecret,
-    scope,
-    audience,
     httpTimeoutMs,
     fetchImpl: ensureFetch(input.fetchImpl),
     disableSelfSign: Boolean(input.disableSelfSign),
@@ -186,5 +192,44 @@ export function createConfig(input: OperonConfigInput): OperonConfig {
     sessionHeartbeatIntervalMs,
     sessionHeartbeatTimeoutMs,
     sessionHeartbeatUrl
+  };
+
+  if (input.tokenProvider !== undefined) {
+    if (!input.tokenProvider || typeof input.tokenProvider.token !== 'function') {
+      throw new Error('tokenProvider must provide token()');
+    }
+
+    const hasCredentialSettings =
+      Boolean(input.clientId?.trim()) ||
+      Boolean(input.clientSecret?.trim()) ||
+      Boolean(input.tokenUrl?.trim()) ||
+      Boolean(input.scope?.trim()) ||
+      (input.audience?.length ?? 0) > 0;
+    if (hasCredentialSettings) {
+      throw new Error('tokenProvider cannot be used with client credential settings');
+    }
+
+    return {
+      ...common,
+      tokenProvider: input.tokenProvider
+    };
+  }
+
+  const clientId = input.clientId?.trim();
+  const clientSecret = input.clientSecret?.trim();
+  if (!clientId) {
+    throw new Error('clientId is required');
+  }
+  if (!clientSecret) {
+    throw new Error('clientSecret is required');
+  }
+
+  return {
+    ...common,
+    tokenUrl: ensureURL(trimAndRemoveTrailingSlash(input.tokenUrl, DEFAULT_TOKEN_URL), 'tokenUrl'),
+    clientId,
+    clientSecret,
+    scope: input.scope?.trim() || undefined,
+    audience: input.audience?.map((aud) => aud.trim()).filter((aud) => aud.length > 0) ?? []
   };
 }

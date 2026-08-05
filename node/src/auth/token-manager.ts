@@ -1,4 +1,4 @@
-import type { OperonConfig } from '../config.js';
+import type { ClientCredentialsConfig } from '../config.js';
 import { decodeApiError } from '../errors.js';
 import type { AccessToken } from '../types.js';
 
@@ -38,7 +38,7 @@ export class ClientCredentialsManager implements TokenManager {
   /**
    * @param config Normalised Operon configuration containing OAuth metadata.
    */
-  constructor(private readonly config: OperonConfig) {}
+  constructor(private readonly config: ClientCredentialsConfig) {}
 
   async token(signal?: AbortSignal): Promise<AccessToken> {
     if (this.cached && this.shouldReuseToken(this.cached)) {
@@ -62,7 +62,7 @@ export class ClientCredentialsManager implements TokenManager {
 
   private shouldReuseToken(token: AccessToken): boolean {
     const now = Date.now();
-    return token.expiresAt.getTime() - now > this.config.tokenLeewayMs;
+    return token.expiresAt !== undefined && token.expiresAt.getTime() - now > this.config.tokenLeewayMs;
   }
 
   private async fetchToken(signal?: AbortSignal): Promise<AccessToken> {
@@ -126,6 +126,7 @@ export class ClientCredentialsManager implements TokenManager {
         accessToken: payload.access_token.trim(),
         expiresAt: new Date(Date.now() + expiresIn * 1000),
         participantDid: claims.participantDid,
+        participantName: claims.participantName,
         workstreamId: claims.workstreamId,
         channelId: claims.workstreamId,
         customerId: claims.customerId,

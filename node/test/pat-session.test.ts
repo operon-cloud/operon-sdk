@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto';
+
 import { describe, expect, test, vi } from 'vitest';
 
 import {
+  fetchWorkstream,
   fetchWorkstreamInteractions,
   signHashWithPAT,
   submitTransactionWithPAT,
@@ -58,6 +61,7 @@ describe('PAT and Session helpers', () => {
 
   test('submitTransactionWithPAT uses claim defaults', async () => {
     const pat = buildToken({ participant_did: 'did:test:source', workstream_id: 'wstr-123' });
+    const payload = 'hello';
 
     const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
@@ -65,6 +69,17 @@ describe('PAT and Session helpers', () => {
         const body = JSON.parse((init?.body as string) || '{}');
         expect(body.workstreamId).toBe('wstr-123');
         expect(body.sourceDid).toBe('did:test:source');
+        expect(body.activeTimeSeconds).toBe(0);
+        expect(body.state).toBe('REVIEW');
+        expect(body.stateId).toBe('state-1');
+        expect(body.stateLabel).toBe('Review');
+        expect(body.payloadHash).toBe(createHash('sha256').update(payload).digest('base64url'));
+        expect(body).not.toHaveProperty('payloadData');
+        expect(body).not.toHaveProperty('sourceCode');
+        expect(body).not.toHaveProperty('sourceResourceType');
+        expect(body).not.toHaveProperty('sourceResourceId');
+        expect(body).not.toHaveProperty('roiClassification');
+        expect(body).not.toHaveProperty('tags');
 
         return buildResponse({
           id: 'txn-1',
@@ -75,6 +90,7 @@ describe('PAT and Session helpers', () => {
           targetDid: body.targetDid,
           signature: body.signature,
           payloadHash: body.payloadHash,
+          activeTimeSeconds: body.activeTimeSeconds,
           status: 'received',
           timestamp: new Date().toISOString(),
           createdAt: new Date().toISOString(),
@@ -90,13 +106,18 @@ describe('PAT and Session helpers', () => {
       {
         correlationId: 'corr-1',
         interactionId: 'int-1',
-        payload: 'hello',
+        payload,
         targetDid: 'did:test:target',
+        activeTimeSeconds: 0,
+        state: ' REVIEW ',
+        stateId: ' state-1 ',
+        stateLabel: ' Review ',
         signature: { algorithm: 'EdDSA', value: 'manual', keyId: 'did:test:source#keys-1' }
       }
     );
 
     expect(txn.id).toBe('txn-1');
+    expect(txn.activeTimeSeconds).toBe(0);
   });
 
   test('fetchWorkstreamInteractions supports explicit override', async () => {
@@ -124,6 +145,60 @@ describe('PAT and Session helpers', () => {
 
     expect(response.interactions).toHaveLength(1);
     expect(response.interactions[0].id).toBe('int-1');
+  });
+
+  test('fetchWorkstream retains the full state catalog', async () => {
+    const pat = buildToken({ workstream_id: 'wstr-state' });
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === `${BASE_URL}/v1/workstreams/wstr-state`) {
+        return buildResponse({
+          id: 'wstr-state',
+          defaultStateId: 'state-1',
+          states: [
+            {
+              id: 'state-1',
+              name: 'Review',
+              status: 'active',
+              sourceCode: 'clinical',
+              slaClockStart: true,
+              slaClockStop: false
+            },
+            {
+              id: 'state-2',
+              name: 'Closed',
+              status: 'inactive',
+              sourceCode: 'clinical',
+              slaClockStart: false,
+              slaClockStop: true
+            }
+          ]
+        });
+      }
+      throw new Error(`unexpected fetch call to ${url}`);
+    });
+
+    const workstream = await fetchWorkstream({ baseUrl: BASE_URL, fetchImpl }, pat);
+
+    expect(workstream.defaultStateId).toBe('state-1');
+    expect(workstream.states).toEqual([
+      {
+        id: 'state-1',
+        name: 'Review',
+        status: 'active',
+        sourceCode: 'clinical',
+        slaClockStart: true,
+        slaClockStop: false
+      },
+      {
+        id: 'state-2',
+        name: 'Closed',
+        status: 'inactive',
+        sourceCode: 'clinical',
+        slaClockStart: false,
+        slaClockStop: true
+      }
+    ]);
   });
 
   test('validateSignatureWithPAT rejects payload hash mismatch', async () => {

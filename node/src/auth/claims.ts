@@ -15,6 +15,7 @@ export function decodeTokenClaims(token: string): TokenClaims {
 
     return {
       participantDid: readString(payload, 'participant_did'),
+      participantName: readString(payload, 'participant_name'),
       workstreamId: workstream,
       channelId: workstream,
       customerId: readString(payload, 'customer_id'),
