@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using Operon.Sdk.Auth;
 using Operon.Sdk.Internal;
 
 namespace Operon.Sdk;
@@ -23,8 +25,8 @@ public sealed class OperonConfig
     /// Initializes a new instance of the <see cref="OperonConfig"/> class.
     /// </summary>
     public OperonConfig(
-        string clientId,
-        string clientSecret,
+        string? clientId = null,
+        string? clientSecret = null,
         Uri? baseUri = null,
         Uri? tokenUri = null,
         string? scope = null,
@@ -35,23 +37,35 @@ public sealed class OperonConfig
         string? signingAlgorithm = null,
         TimeSpan? sessionHeartbeatInterval = null,
         TimeSpan? sessionHeartbeatTimeout = null,
-        Uri? sessionHeartbeatUri = null)
+        Uri? sessionHeartbeatUri = null,
+        ITokenProvider? tokenProvider = null)
     {
-        if (string.IsNullOrWhiteSpace(clientId))
+        var hasProvider = tokenProvider is not null;
+        var hasCredentialSettings =
+            !string.IsNullOrWhiteSpace(clientId)
+            || !string.IsNullOrWhiteSpace(clientSecret)
+            || tokenUri is not null
+            || !string.IsNullOrWhiteSpace(scope)
+            || audience?.Any(value => !string.IsNullOrWhiteSpace(value)) == true;
+
+        if (hasProvider && hasCredentialSettings)
         {
-            throw new ArgumentException("Client ID is required", nameof(clientId));
+            throw new ArgumentException(
+                "Token provider cannot be used with client credential settings",
+                nameof(tokenProvider));
         }
 
-        if (string.IsNullOrWhiteSpace(clientSecret))
+        if (!hasProvider && (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(clientSecret)))
         {
-            throw new ArgumentException("Client secret is required", nameof(clientSecret));
+            throw new ArgumentException("Client ID and client secret are required");
         }
 
-        ClientId = clientId.Trim();
-        ClientSecret = clientSecret.Trim();
+        TokenProvider = tokenProvider;
+        ClientId = hasProvider ? null : clientId!.Trim();
+        ClientSecret = hasProvider ? null : clientSecret!.Trim();
 
         BaseUri = EnsureAbsoluteUri(baseUri ?? DefaultBaseUri, nameof(baseUri)).EnsureTrailingSlash();
-        TokenUri = EnsureAbsoluteUri(tokenUri ?? DefaultTokenUri, nameof(tokenUri));
+        TokenUri = hasProvider ? null : EnsureAbsoluteUri(tokenUri ?? DefaultTokenUri, nameof(tokenUri));
 
         Scope = string.IsNullOrWhiteSpace(scope) ? null : scope.Trim();
         Audience = audience is null ? Array.Empty<string>() : new List<string>(TrimAudience(audience));
@@ -99,13 +113,16 @@ public sealed class OperonConfig
     public Uri BaseUri { get; }
 
     /// <summary>OAuth2 token endpoint used for client credential flows.</summary>
-    public Uri TokenUri { get; }
+    public Uri? TokenUri { get; }
 
     /// <summary>Issued client identifier.</summary>
-    public string ClientId { get; }
+    public string? ClientId { get; }
 
     /// <summary>Issued client secret.</summary>
-    public string ClientSecret { get; }
+    public string? ClientSecret { get; }
+
+    /// <summary>Caller-owned token provider, when provider authentication is selected.</summary>
+    public ITokenProvider? TokenProvider { get; }
 
     /// <summary>Optional OAuth scope override.</summary>
     public string? Scope { get; }

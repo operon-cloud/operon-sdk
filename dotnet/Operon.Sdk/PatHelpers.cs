@@ -156,7 +156,7 @@ public static class PatHelpers
             Signature = request.Signature,
             PayloadHash = payloadHash,
             Label = TrimOrNull(request.Label),
-            Tags = request.Tags?.Where(tag => !string.IsNullOrWhiteSpace(tag)).Select(tag => tag.Trim()).ToArray(),
+            Tags = SanitizeTags(request.Tags),
             ActorExternalId = TrimOrNull(request.ActorExternalId),
             ActorExternalDisplayName = TrimOrNull(request.ActorExternalDisplayName),
             ActorExternalSource = TrimOrNull(request.ActorExternalSource),
@@ -514,6 +514,20 @@ public static class PatHelpers
 
     private static string? TrimOrNull(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string[]? SanitizeTags(IEnumerable<string>? tags)
+    {
+        if (tags is null)
+        {
+            return null;
+        }
+
+        var sanitized = tags
+            .Where(tag => !string.IsNullOrWhiteSpace(tag))
+            .Select(tag => tag.Trim())
+            .ToArray();
+        return sanitized.Length == 0 ? null : sanitized;
+    }
 
     private sealed record SelfSignResponse
     {

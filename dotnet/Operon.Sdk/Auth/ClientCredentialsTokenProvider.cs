@@ -20,17 +20,34 @@ namespace Operon.Sdk.Auth;
 public interface ITokenProvider
 {
     Task<AccessToken> GetTokenAsync(CancellationToken cancellationToken);
-    void Clear();
+}
+
+/// <summary>
+/// Defines an optional capability for bypassing a provider's normal token cache.
+/// </summary>
+public interface IRefreshableTokenProvider
+{
     Task<AccessToken> ForceRefreshAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Defines an optional capability for clearing a provider's token cache.
+/// </summary>
+public interface IResettableTokenProvider
+{
+    void Clear();
 }
 
 /// <summary>
 /// OAuth2 client credentials token provider with in-memory caching.
 /// </summary>
-public sealed class ClientCredentialsTokenProvider : ITokenProvider
+public sealed class ClientCredentialsTokenProvider : ITokenProvider, IRefreshableTokenProvider, IResettableTokenProvider
 {
     private readonly OperonConfig _config;
     private readonly HttpClient _httpClient;
+    private readonly Uri _tokenUri;
+    private readonly string _clientId;
+    private readonly string _clientSecret;
     private readonly object _gate = new();
     private AccessToken? _cachedToken;
 
@@ -38,11 +55,18 @@ public sealed class ClientCredentialsTokenProvider : ITokenProvider
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+        _tokenUri = config.TokenUri
+            ?? throw new ArgumentException("Client credential token URI is required", nameof(config));
+        _clientId = config.ClientId
+            ?? throw new ArgumentException("Client credential client ID is required", nameof(config));
+        _clientSecret = config.ClientSecret
+            ?? throw new ArgumentException("Client credential client secret is required", nameof(config));
     }
 
     public async Task<AccessToken> GetTokenAsync(CancellationToken cancellationToken)
     {
-        if (_cachedToken is { } cached && cached.ExpiresAt - _config.TokenLeeway > DateTimeOffset.UtcNow)
+        if (_cachedToken is { ExpiresAt: { } expiresAt } cached
+            && expiresAt - _config.TokenLeeway > DateTimeOffset.UtcNow)
         {
             return cached;
         }
@@ -89,6 +113,7 @@ public sealed class ClientCredentialsTokenProvider : ITokenProvider
             Value = payload.AccessToken,
             ExpiresAt = expiresAt,
             ParticipantDid = claims.ParticipantDid,
+            ParticipantName = claims.ParticipantName,
             WorkstreamId = claims.WorkstreamId,
             ChannelId = claims.WorkstreamId,
             CustomerId = claims.CustomerId,
@@ -116,18 +141,18 @@ public sealed class ClientCredentialsTokenProvider : ITokenProvider
 
     private HttpRequestMessage BuildTokenRequest()
     {
-        if (_config.TokenUri.AbsolutePath.Contains("/v1/session/m2m", StringComparison.OrdinalIgnoreCase))
+        if (_tokenUri.AbsolutePath.Contains("/v1/session/m2m", StringComparison.OrdinalIgnoreCase))
         {
             var body = new
             {
-                client_id = _config.ClientId,
-                client_secret = _config.ClientSecret,
+                client_id = _clientId,
+                client_secret = _clientSecret,
                 grant_type = "client_credentials",
                 scope = _config.Scope,
                 audience = _config.Audience
             };
 
-            var request = new HttpRequestMessage(HttpMethod.Post, _config.TokenUri)
+            var request = new HttpRequestMessage(HttpMethod.Post, _tokenUri)
             {
                 Content = JsonContent.Create(body)
             };
@@ -150,8 +175,8 @@ public sealed class ClientCredentialsTokenProvider : ITokenProvider
             form.Add(new KeyValuePair<string, string>("audience", audience));
         }
 
-        var basicCredentials = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{_config.ClientId}:{_config.ClientSecret}"));
-        var requestMessage = new HttpRequestMessage(HttpMethod.Post, _config.TokenUri)
+        var basicCredentials = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{_clientId}:{_clientSecret}"));
+        var requestMessage = new HttpRequestMessage(HttpMethod.Post, _tokenUri)
         {
             Content = new FormUrlEncodedContent(form)
         };

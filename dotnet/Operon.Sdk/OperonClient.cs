@@ -36,8 +36,8 @@ public sealed class OperonClient : IAsyncDisposable
     private readonly CatalogRegistry _registry = new();
     private readonly SemaphoreSlim _referenceLock = new(1, 1);
 
-    private AccessToken? _cachedToken;
     private bool _referenceLoaded;
+    private string? _referenceWorkstreamId;
     private bool _disposed;
 
     private string? _participantDid;
@@ -52,7 +52,7 @@ public sealed class OperonClient : IAsyncDisposable
     /// <summary>
     /// Initializes a new instance of the <see cref="OperonClient"/> class.
     /// </summary>
-    public OperonClient(OperonConfig config, HttpClient? httpClient = null, ITokenProvider? tokenProvider = null)
+    public OperonClient(OperonConfig config, HttpClient? httpClient = null)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _httpClient = httpClient ?? CreateHttpClient(config);
@@ -61,7 +61,7 @@ public sealed class OperonClient : IAsyncDisposable
             _httpClient.BaseAddress = config.BaseUri;
         }
 
-        _tokenProvider = tokenProvider ?? new ClientCredentialsTokenProvider(config, _httpClient);
+        _tokenProvider = config.TokenProvider ?? new ClientCredentialsTokenProvider(config, _httpClient);
         _heartbeatInterval = config.SessionHeartbeatInterval;
         _heartbeatTimeout = config.SessionHeartbeatTimeout;
         _heartbeatUri = config.SessionHeartbeatUri;
@@ -72,7 +72,7 @@ public sealed class OperonClient : IAsyncDisposable
     /// </summary>
     public async Task InitAsync(CancellationToken cancellationToken = default)
     {
-        await TokenValueAsync(cancellationToken).ConfigureAwait(false);
+        await TokenAsync(cancellationToken).ConfigureAwait(false);
         StartHeartbeat();
     }
 
@@ -89,7 +89,7 @@ public sealed class OperonClient : IAsyncDisposable
         var payloadHash = SdkModelHelpers.ResolvePayloadHash(request);
         request.PayloadHash = payloadHash;
 
-        var token = await TokenValueAsync(cancellationToken).ConfigureAwait(false);
+        var token = await TokenAsync(cancellationToken).ConfigureAwait(false);
         var signature = await ResolveSignatureAsync(request, payloadHash, token, cancellationToken).ConfigureAwait(false);
         request.Signature = signature;
 
@@ -118,7 +118,7 @@ public sealed class OperonClient : IAsyncDisposable
             Signature = signature,
             PayloadHash = payloadHash,
             Label = TrimOrNull(request.Label),
-            Tags = request.Tags?.Where(tag => !string.IsNullOrWhiteSpace(tag)).Select(tag => tag.Trim()).ToArray(),
+            Tags = SanitizeTags(request.Tags),
             ActorExternalId = TrimOrNull(request.ActorExternalId),
             ActorExternalDisplayName = TrimOrNull(request.ActorExternalDisplayName),
             ActorExternalSource = TrimOrNull(request.ActorExternalSource),
@@ -177,7 +177,7 @@ public sealed class OperonClient : IAsyncDisposable
     public async Task<Workstream> GetWorkstreamAsync(string? workstreamId = null, CancellationToken cancellationToken = default)
     {
         await InitAsync(cancellationToken).ConfigureAwait(false);
-        var token = await TokenValueAsync(cancellationToken).ConfigureAwait(false);
+        var token = await TokenAsync(cancellationToken).ConfigureAwait(false);
         var target = ResolveWorkstreamId(workstreamId);
 
         using var response = await AuthorizedJsonRequestAsync(
@@ -205,7 +205,7 @@ public sealed class OperonClient : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         await InitAsync(cancellationToken).ConfigureAwait(false);
-        var token = await TokenValueAsync(cancellationToken).ConfigureAwait(false);
+        var token = await TokenAsync(cancellationToken).ConfigureAwait(false);
         var target = ResolveWorkstreamId(workstreamId);
 
         using var response = await AuthorizedJsonRequestAsync(
@@ -236,7 +236,7 @@ public sealed class OperonClient : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         await InitAsync(cancellationToken).ConfigureAwait(false);
-        var token = await TokenValueAsync(cancellationToken).ConfigureAwait(false);
+        var token = await TokenAsync(cancellationToken).ConfigureAwait(false);
         var target = ResolveWorkstreamId(workstreamId);
 
         using var response = await AuthorizedJsonRequestAsync(
@@ -284,15 +284,15 @@ public sealed class OperonClient : IAsyncDisposable
         }
 
         var payloadHash = SdkModelHelpers.ComputeSha256Base64Url(payload);
-        var token = await TokenValueAsync(cancellationToken).ConfigureAwait(false);
-        var signature = await RequestSelfSignatureAsync(token.Value, payloadHash, selectedAlgorithm, cancellationToken)
-            .ConfigureAwait(false);
-
-        var participantDid = SdkModelHelpers.Coalesce(_participantDid, token.ParticipantDid);
+        var token = await TokenAsync(cancellationToken).ConfigureAwait(false);
+        var participantDid = TrimOrNull(token.ParticipantDid);
         if (string.IsNullOrWhiteSpace(participantDid))
         {
             throw new ValidationException("participant DID unavailable on access token");
         }
+
+        var signature = await RequestSelfSignatureAsync(token.Value, payloadHash, selectedAlgorithm, cancellationToken)
+            .ConfigureAwait(false);
 
         var signatureValue = TrimOrNull(signature.Value);
         if (string.IsNullOrWhiteSpace(signatureValue))
@@ -342,7 +342,7 @@ public sealed class OperonClient : IAsyncDisposable
             throw new ValidationException($"payload hash mismatch: expected {computedHash}, got {expectedHash}");
         }
 
-        var token = await TokenValueAsync(cancellationToken).ConfigureAwait(false);
+        var token = await TokenAsync(cancellationToken).ConfigureAwait(false);
         var did = sanitized[SdkModelHelpers.HeaderOperonDid];
 
         using var request = new HttpRequestMessage(
@@ -413,20 +413,13 @@ public sealed class OperonClient : IAsyncDisposable
         return client;
     }
 
-    private async Task<AccessToken> TokenValueAsync(CancellationToken cancellationToken)
+    private async Task<AccessToken> TokenAsync(CancellationToken cancellationToken)
     {
-        var token = _cachedToken ?? await _tokenProvider.GetTokenAsync(cancellationToken).ConfigureAwait(false);
-        _cachedToken = token;
+        var token = TokenNormalizer.Normalize(
+            await _tokenProvider.GetTokenAsync(cancellationToken).ConfigureAwait(false));
 
-        if (!string.IsNullOrWhiteSpace(token.ParticipantDid))
-        {
-            _participantDid = token.ParticipantDid;
-        }
-
-        if (!string.IsNullOrWhiteSpace(token.WorkstreamId))
-        {
-            _workstreamId = token.WorkstreamId;
-        }
+        _participantDid = TrimOrNull(token.ParticipantDid);
+        _workstreamId = TrimOrNull(token.WorkstreamId);
 
         return token;
     }
@@ -447,6 +440,7 @@ public sealed class OperonClient : IAsyncDisposable
         if (!_registry.TryGetInteraction(request.InteractionId.Trim(), out var interaction) || interaction is null)
         {
             _referenceLoaded = false;
+            _referenceWorkstreamId = null;
             await EnsureReferenceDataLoadedAsync(cancellationToken).ConfigureAwait(false);
             _registry.TryGetInteraction(request.InteractionId.Trim(), out interaction);
         }
@@ -484,7 +478,9 @@ public sealed class OperonClient : IAsyncDisposable
 
     private async Task EnsureReferenceDataLoadedAsync(CancellationToken cancellationToken)
     {
-        if (_referenceLoaded)
+        var currentScope = TrimOrNull(_workstreamId);
+        if (_referenceLoaded
+            && string.Equals(_referenceWorkstreamId, currentScope, StringComparison.Ordinal))
         {
             return;
         }
@@ -492,12 +488,17 @@ public sealed class OperonClient : IAsyncDisposable
         await _referenceLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (_referenceLoaded)
+            currentScope = TrimOrNull(_workstreamId);
+            if (_referenceLoaded
+                && string.Equals(_referenceWorkstreamId, currentScope, StringComparison.Ordinal))
             {
                 return;
             }
 
-            var token = await TokenValueAsync(cancellationToken).ConfigureAwait(false);
+            _referenceLoaded = false;
+            _referenceWorkstreamId = null;
+            var token = await TokenAsync(cancellationToken).ConfigureAwait(false);
+            var catalogScope = TrimOrNull(token.WorkstreamId);
 
             using var interactionsResponse = await AuthorizedJsonRequestAsync(
                 HttpMethod.Get,
@@ -563,6 +564,7 @@ public sealed class OperonClient : IAsyncDisposable
 
             _registry.UpdateInteractions(interactionsPayload.Data);
             _registry.UpdateParticipants(participantsPayload.Data);
+            _referenceWorkstreamId = catalogScope;
             _referenceLoaded = true;
         }
         finally
@@ -600,6 +602,11 @@ public sealed class OperonClient : IAsyncDisposable
         var requestedAlgorithm = SdkModelHelpers.CanonicalSigningAlgorithm(request.Signature?.Algorithm)
             ?? SdkModelHelpers.CanonicalSigningAlgorithm(_config.SigningAlgorithm)
             ?? SdkModelHelpers.AlgorithmEd25519;
+
+        if (string.IsNullOrWhiteSpace(token.ParticipantDid))
+        {
+            throw new ValidationException("participant DID unavailable on access token");
+        }
 
         return await RequestSelfSignatureAsync(token.Value, payloadHash, requestedAlgorithm, cancellationToken)
             .ConfigureAwait(false);
@@ -746,19 +753,22 @@ public sealed class OperonClient : IAsyncDisposable
             return;
         }
 
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        linked.CancelAfter(_heartbeatTimeout);
+
         try
         {
-            var token = await TokenValueAsync(cancellationToken).ConfigureAwait(false);
+            var token = await TokenAsync(linked.Token).ConfigureAwait(false);
             using var request = new HttpRequestMessage(HttpMethod.Get, _heartbeatUri);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Value);
-
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            linked.CancelAfter(_heartbeatTimeout);
 
             using var response = await _httpClient.SendAsync(request, linked.Token).ConfigureAwait(false);
             if (response.StatusCode == HttpStatusCode.Unauthorized)
             {
-                _cachedToken = await _tokenProvider.ForceRefreshAsync(cancellationToken).ConfigureAwait(false);
+                var refreshed = _tokenProvider is IRefreshableTokenProvider refreshable
+                    ? await refreshable.ForceRefreshAsync(linked.Token).ConfigureAwait(false)
+                    : await _tokenProvider.GetTokenAsync(linked.Token).ConfigureAwait(false);
+                _ = TokenNormalizer.Normalize(refreshed);
             }
         }
         catch (OperationCanceledException)
@@ -773,6 +783,20 @@ public sealed class OperonClient : IAsyncDisposable
 
     private static string? TrimOrNull(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string[]? SanitizeTags(IEnumerable<string>? tags)
+    {
+        if (tags is null)
+        {
+            return null;
+        }
+
+        var sanitized = tags
+            .Where(tag => !string.IsNullOrWhiteSpace(tag))
+            .Select(tag => tag.Trim())
+            .ToArray();
+        return sanitized.Length == 0 ? null : sanitized;
+    }
 
     private sealed record ReferenceDataEnvelope<T>
     {

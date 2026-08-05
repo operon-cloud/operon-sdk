@@ -1,6 +1,7 @@
 #pragma warning disable xUnit1031
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -46,6 +47,16 @@ public sealed class PatHelpersTests
             var body = ReadJsonBody(request);
             Assert.Equal("wstr-123", body.GetProperty("workstreamId").GetString());
             Assert.Equal("did:test:source", body.GetProperty("sourceDid").GetString());
+            Assert.Equal("LPJNul-wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ", body.GetProperty("payloadHash").GetString());
+            Assert.False(body.TryGetProperty("payloadData", out _));
+            Assert.False(body.TryGetProperty("sourceCode", out _));
+            Assert.False(body.TryGetProperty("roiClassification", out _));
+            Assert.False(body.TryGetProperty("state", out _));
+            Assert.False(body.TryGetProperty("stateLabel", out _));
+            Assert.False(body.TryGetProperty("label", out _));
+            Assert.False(body.TryGetProperty("tags", out _));
+            Assert.Equal(0, body.GetProperty("activeTimeSeconds").GetInt32());
+            Assert.Equal("state-1", body.GetProperty("stateId").GetString());
 
             return StubHttpMessageHandler.Json(HttpStatusCode.OK, new
             {
@@ -74,11 +85,61 @@ public sealed class PatHelpersTests
                 InteractionId = "int-1",
                 PayloadBytes = Encoding.UTF8.GetBytes("hello"),
                 TargetDid = "did:test:target",
+                ActiveTimeSeconds = 0,
+                StateId = "state-1",
+                Tags = new[] { " ", "\t" },
                 Signature = new Signature { Algorithm = "EdDSA", Value = "manual", KeyId = "did:test:source#keys-1" }
             },
             CancellationToken.None);
 
         Assert.Equal("txn-1", txn.Id);
+    }
+
+    [Fact]
+    public async Task SubmitTransactionWithPatAsync_TrimsAndPreservesNonEmptyTags()
+    {
+        var pat = BuildToken(new { participant_did = "did:test:source", workstream_id = "wstr-123" });
+        var handler = new StubHttpMessageHandler();
+        handler.Enqueue(request =>
+        {
+            var body = ReadJsonBody(request);
+            Assert.Equal(
+                new[] { "lead", "priority" },
+                body.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()).ToArray());
+
+            return StubHttpMessageHandler.Json(HttpStatusCode.OK, new
+            {
+                id = "txn-tags",
+                correlationId = body.GetProperty("correlationId").GetString(),
+                workstreamId = body.GetProperty("workstreamId").GetString(),
+                interactionId = body.GetProperty("interactionId").GetString(),
+                sourceDid = body.GetProperty("sourceDid").GetString(),
+                targetDid = body.GetProperty("targetDid").GetString(),
+                signature = body.GetProperty("signature"),
+                payloadHash = body.GetProperty("payloadHash").GetString(),
+                status = "received",
+                timestamp = DateTimeOffset.UtcNow,
+                createdAt = DateTimeOffset.UtcNow,
+                updatedAt = DateTimeOffset.UtcNow
+            });
+        });
+
+        using var httpClient = new HttpClient(handler);
+        var txn = await PatHelpers.SubmitTransactionWithPatAsync(
+            new ClientApiConfig { BaseUri = new Uri("https://example.com/client-api/"), HttpClient = httpClient },
+            pat,
+            new TransactionRequest
+            {
+                CorrelationId = "corr-tags",
+                InteractionId = "int-tags",
+                PayloadHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                TargetDid = "did:test:target",
+                Tags = new[] { " lead ", "priority" },
+                Signature = new Signature { Algorithm = "EdDSA", Value = "manual", KeyId = "did:test:source#keys-1" }
+            },
+            CancellationToken.None);
+
+        Assert.Equal("txn-tags", txn.Id);
     }
 
     [Fact]
@@ -108,6 +169,60 @@ public sealed class PatHelpersTests
 
         Assert.Single(response.Interactions);
         Assert.Equal("int-1", response.Interactions[0].Id);
+    }
+
+    [Fact]
+    public async Task FetchWorkstreamAsync_DecodesCompleteStateCatalog()
+    {
+        var pat = BuildToken(new { participant_did = "did:test:source", workstream_id = "wstr-state" });
+        var handler = new StubHttpMessageHandler();
+        handler.Enqueue(request =>
+        {
+            Assert.EndsWith("/v1/workstreams/wstr-state", request.RequestUri!.AbsolutePath, StringComparison.Ordinal);
+            return StubHttpMessageHandler.Json(HttpStatusCode.OK, new
+            {
+                id = "wstr-state",
+                defaultStateId = "state-1",
+                states = new[]
+                {
+                    new
+                    {
+                        id = "state-1",
+                        name = "Review",
+                        status = "active",
+                        sourceCode = "clinical",
+                        slaClockStart = true,
+                        slaClockStop = false
+                    },
+                    new
+                    {
+                        id = "state-2",
+                        name = "Closed",
+                        status = "inactive",
+                        sourceCode = "closed",
+                        slaClockStart = false,
+                        slaClockStop = true
+                    }
+                }
+            });
+        });
+
+        using var httpClient = new HttpClient(handler);
+        var workstream = await PatHelpers.FetchWorkstreamAsync(
+            new WorkstreamDataConfig
+            {
+                BaseUri = new Uri("https://example.com/client-api/"),
+                HttpClient = httpClient
+            },
+            pat);
+
+        Assert.Equal("state-1", workstream.DefaultStateId);
+        Assert.NotNull(workstream.States);
+        Assert.Equal("clinical", workstream.States![0].SourceCode);
+        Assert.True(workstream.States[0].SlaClockStart);
+        Assert.False(workstream.States[0].SlaClockStop);
+        Assert.False(workstream.States[1].SlaClockStart);
+        Assert.True(workstream.States[1].SlaClockStop);
     }
 
     [Fact]

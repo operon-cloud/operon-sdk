@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace Operon.Sdk.Models;
 
@@ -25,4 +27,42 @@ public sealed class Workstream
     public string[]? InteractionIds { get; set; }
     public string? HcsTestTopicId { get; set; }
     public string? HcsLiveTopicId { get; set; }
+
+    public WorkstreamState? FindState(string? id) => Find(id, state => state.Id);
+
+    public WorkstreamState? FindStateByName(string? name) => Find(name, state => state.Name);
+
+    public WorkstreamState? FindStateBySourceCode(string? sourceCode)
+        => Find(sourceCode, state => state.SourceCode);
+
+    public WorkstreamState? DefaultState() => FindState(DefaultStateId);
+
+    public IReadOnlyList<WorkstreamState> ActiveStates()
+        => (States ?? Array.Empty<WorkstreamState>())
+            .Where(state => string.Equals(
+                state.Status?.Trim(),
+                "active",
+                StringComparison.OrdinalIgnoreCase))
+            .Select(state => new WorkstreamState
+            {
+                Id = state.Id,
+                Name = state.Name,
+                Status = state.Status,
+                SourceCode = state.SourceCode,
+                SlaClockStart = state.SlaClockStart,
+                SlaClockStop = state.SlaClockStop
+            })
+            .ToArray();
+
+    private WorkstreamState? Find(string? value, Func<WorkstreamState, string?> selector)
+    {
+        var needle = value?.Trim();
+        return string.IsNullOrEmpty(needle)
+            ? null
+            : (States ?? Array.Empty<WorkstreamState>())
+                .FirstOrDefault(state => string.Equals(
+                    selector(state)?.Trim(),
+                    needle,
+                    StringComparison.OrdinalIgnoreCase));
+    }
 }

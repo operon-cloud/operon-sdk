@@ -18,12 +18,17 @@ public sealed class AccessToken
     /// <summary>
     /// UTC timestamp when the token expires.
     /// </summary>
-    public required DateTimeOffset ExpiresAt { get; init; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? ExpiresAt { get; init; }
 
     /// <summary>
     /// DID associated with the authenticated participant, when present.
     /// </summary>
     public string? ParticipantDid { get; init; }
+
+    /// <summary>
+    /// Display name associated with the authenticated participant, when present.
+    /// </summary>
+    public string? ParticipantName { get; init; }
 
     /// <summary>
     /// Workstream identifier the token is scoped to, if applicable.
@@ -80,12 +85,12 @@ public sealed class AccessToken
     /// <summary>
     /// Tenant identifiers granted to the token.
     /// </summary>
-    public string[] TenantIds { get; init; } = Array.Empty<string>();
+    public string[]? TenantIds { get; init; }
 
     /// <summary>
     /// Roles assigned to the authenticated principal.
     /// </summary>
-    public string[] Roles { get; init; } = Array.Empty<string>();
+    public string[]? Roles { get; init; }
 
     /// <summary>
     /// Member identifier embedded in the token, if available.

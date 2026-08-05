@@ -12,6 +12,7 @@ namespace Operon.Sdk.Auth;
 public sealed class DecodedClaims
 {
     public string? ParticipantDid { get; init; }
+    public string? ParticipantName { get; init; }
     public string? WorkstreamId { get; init; }
     public string? CustomerId { get; init; }
     public string? WorkspaceId { get; init; }
@@ -55,6 +56,7 @@ public sealed class DecodedClaims
             return new DecodedClaims
             {
                 ParticipantDid = ReadString(root, "participant_did"),
+                ParticipantName = ReadString(root, "participant_name"),
                 WorkstreamId = workstream,
                 CustomerId = ReadString(root, "customer_id"),
                 WorkspaceId = ReadString(root, "workspace_id"),
