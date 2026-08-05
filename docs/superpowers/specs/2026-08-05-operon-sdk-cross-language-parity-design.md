@@ -1,7 +1,7 @@
 # Operon SDK Cross-Language Parity Design
 
 Date: 2026-08-05
-Status: Design approved; written-spec review pending
+Status: Approved
 Target release: 1.4.2
 
 ## Owning Repository
@@ -540,6 +540,15 @@ Publishing targets are the existing package identities:
 - Maven: `cloud.operon:operon-sdk:1.4.2`
 - NuGet: `Operon.Sdk` version `1.4.2`
 - crates.io: `operon-sdk` version `1.4.2`
+
+The 2026-08-05 registry audit found only the Go module publicly resolvable. The
+configured npm, PyPI, Maven Central, and NuGet identities returned not found,
+and the anonymous crates.io API did not permit confirmation. Therefore `1.4.2`
+is treated as the first public non-Go registry release. Registry organization,
+namespace, signing, and publisher credentials are an external release-readiness
+gate. All lanes must be confirmed before tags are created; missing access does
+not justify moving a tag or publishing only a subset under the coordinated
+version.
 
 Package artifacts must be built and inspected before publication. After
 publication, resolve each exact version from its registry. A source tag without
