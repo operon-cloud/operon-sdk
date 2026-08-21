@@ -28,6 +28,38 @@ Language guides:
 - [.NET](dotnet/README.md)
 - [Rust](rust/README.md)
 
+## Language cookbooks
+
+- [Go](go/README.md#complete-quickstart)
+- [Node.js](node/README.md#complete-quickstart)
+- [Python](python/README.md#complete-quickstart)
+- [Java](java/README.md#complete-quickstart)
+- [.NET](dotnet/README.md#complete-quickstart)
+- [Rust](rust/README.md#complete-quickstart)
+
+### Language-native state and interaction lookup APIs
+
+| SDK | State code-name lookup | Interaction code-name lookup |
+| --- | --- | --- |
+| Go | `Workstream.FindStateBySourceCode` | `WorkstreamInteractionsResponse.FindInteractionBySourceCode` |
+| Node.js | `findWorkstreamStateBySourceCode` | `findWorkstreamInteractionBySourceCode` |
+| Python | `Workstream.find_state_by_source_code` | `WorkstreamInteractionsResponse.find_interaction_by_source_code` |
+| Java | `Workstream.findStateBySourceCode` | `WorkstreamInteractionsResponse.findInteractionBySourceCode` |
+| .NET | `Workstream.FindStateBySourceCode` | `WorkstreamInteractionsResponse.FindInteractionBySourceCode` |
+| Rust | `Workstream::find_state_by_source_code` | `WorkstreamInteractionsResponse::find_interaction_by_source_code` |
+
+Both helpers resolve a configured `sourceCode` code name to the corresponding
+Operon platform ID. State lookup searches the states included in the Workstream
+response; interaction lookup searches the complete interaction catalog returned
+by the interaction fetch. Neither lookup establishes Workstream membership or
+submission eligibility; Client API remains authoritative.
+
+## Development
+
+Each language directory contains its own build and test commands. The coordinated
+release gate runs all suites, linters, package builds, and artifact inspections
+before tags or registry publication.
+
 ## State and interaction code names vs. platform IDs
 
 States and interactions use the same reference model:
@@ -60,38 +92,6 @@ when the code is no longer present; there is no implicit stale-ID fallback.
 An integration may instead store the current Workstream's platform IDs and
 submit those values directly. They are still Operon-generated IDs, not IDs
 owned by the integrating application.
-
-## Language cookbooks
-
-- [Go](go/README.md#complete-quickstart)
-- [Node.js](node/README.md#complete-quickstart)
-- [Python](python/README.md#complete-quickstart)
-- [Java](java/README.md#complete-quickstart)
-- [.NET](dotnet/README.md#complete-quickstart)
-- [Rust](rust/README.md#complete-quickstart)
-
-### Language-native state and interaction lookup APIs
-
-| SDK | State code-name lookup | Interaction code-name lookup |
-| --- | --- | --- |
-| Go | `Workstream.FindStateBySourceCode` | `WorkstreamInteractionsResponse.FindInteractionBySourceCode` |
-| Node.js | `findWorkstreamStateBySourceCode` | `findWorkstreamInteractionBySourceCode` |
-| Python | `Workstream.find_state_by_source_code` | `WorkstreamInteractionsResponse.find_interaction_by_source_code` |
-| Java | `Workstream.findStateBySourceCode` | `WorkstreamInteractionsResponse.findInteractionBySourceCode` |
-| .NET | `Workstream.FindStateBySourceCode` | `WorkstreamInteractionsResponse.FindInteractionBySourceCode` |
-| Rust | `Workstream::find_state_by_source_code` | `WorkstreamInteractionsResponse::find_interaction_by_source_code` |
-
-Both helpers resolve a configured `sourceCode` code name to the corresponding
-Operon platform ID. State lookup searches the states included in the Workstream
-response; interaction lookup searches the complete interaction catalog returned
-by the interaction fetch. Neither lookup establishes Workstream membership or
-submission eligibility; Client API remains authoritative.
-
-## Development
-
-Each language directory contains its own build and test commands. The coordinated
-release gate runs all suites, linters, package builds, and artifact inspections
-before tags or registry publication.
 
 ## Security
 
