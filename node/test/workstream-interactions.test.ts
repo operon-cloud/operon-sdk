@@ -7,7 +7,7 @@ const response: WorkstreamInteractionsResponse = {
   interactions: [
     { id: 'missing', workstreamId: 'wstr-1' },
     { id: 'active', workstreamId: 'wstr-1', status: 'active', sourceCode: 'ACTIVE' },
-    { id: 'inactive-first', workstreamId: 'wstr-1', status: 'inactive', sourceCode: 'review' },
+    { id: 'inactive-first', workstreamId: 'wstr-1', status: 'inactive', sourceCode: ' review ' },
     { id: 'archived-duplicate', workstreamId: 'wstr-1', status: 'archived', sourceCode: 'REVIEW' },
     { id: 'archived-distinct', workstreamId: 'wstr-1', status: 'archived', sourceCode: 'CLOSED' },
     { id: 'status-missing', workstreamId: 'wstr-1', sourceCode: 'NO-STATUS' },
