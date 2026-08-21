@@ -237,10 +237,10 @@ var validation = client.validateSignatureHeaders(payload, headers);
 System.out.println(validation.status());
 ```
 
-Validation first checks the payload hash locally, then calls Operon's remote
-signature-verification endpoint. The bytes must remain identical because even a
-serialization or whitespace change changes the hash; neither operation submits
-a transaction.
+Validation first checks the payload hash locally. When it matches, the SDK sends
+the raw payload bytes to Operon's remote signature-verification endpoint. The
+bytes must remain identical because even a serialization or whitespace change
+changes the hash; neither operation submits a transaction.
 
 ### Validate a session and configure heartbeat
 
@@ -381,9 +381,11 @@ successful submission. Administrators can change or remove mappings; refresh
 catalogs and fail clearly rather than using a stale implicit fallback. Direct
 IDs remain supported when the application owns authoritative values.
 
-The SDK hashes payload bytes locally with SHA-256 and sends only `payloadHash`;
-raw payload bytes remain in the caller process. Active time must be
-non-negative.
+For transaction submission, the SDK hashes payload bytes locally with SHA-256,
+and the transaction wire sends only `payloadHash`, not the raw payload.
+Signature validation is different: `validateSignatureHeaders` and
+`validateSignatureWithPAT` compare the hash locally, then send the raw payload
+to Operon's remote verification endpoint. Active time must be non-negative.
 
 ## API summary
 
