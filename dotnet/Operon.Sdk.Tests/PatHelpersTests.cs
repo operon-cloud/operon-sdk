@@ -50,6 +50,7 @@ public sealed class PatHelpersTests
             Assert.Equal("LPJNul-wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ", body.GetProperty("payloadHash").GetString());
             Assert.False(body.TryGetProperty("payloadData", out _));
             Assert.False(body.TryGetProperty("sourceCode", out _));
+            Assert.False(body.TryGetProperty("interactionSourceCode", out _));
             Assert.False(body.TryGetProperty("roiClassification", out _));
             Assert.False(body.TryGetProperty("state", out _));
             Assert.False(body.TryGetProperty("stateLabel", out _));
@@ -57,6 +58,7 @@ public sealed class PatHelpersTests
             Assert.False(body.TryGetProperty("tags", out _));
             Assert.Equal(0, body.GetProperty("activeTimeSeconds").GetInt32());
             Assert.Equal("state-1", body.GetProperty("stateId").GetString());
+            Assert.Equal("int-1", body.GetProperty("interactionId").GetString());
 
             return StubHttpMessageHandler.Json(HttpStatusCode.OK, new
             {
@@ -152,7 +154,7 @@ public sealed class PatHelpersTests
             Assert.EndsWith("/v1/workstreams/wstr-override/interactions", request.RequestUri!.AbsolutePath, StringComparison.Ordinal);
             return StubHttpMessageHandler.Json(HttpStatusCode.OK, new
             {
-                interactions = new[] { new { id = "int-1", workstreamId = "wstr-override" } },
+                interactions = new[] { new { id = "int-1", workstreamId = "wstr-override", sourceCode = "PAT-REVIEW" } },
                 totalCount = 1,
                 page = 1,
                 pageSize = 1000,
@@ -169,6 +171,8 @@ public sealed class PatHelpersTests
 
         Assert.Single(response.Interactions);
         Assert.Equal("int-1", response.Interactions[0].Id);
+        Assert.Equal("PAT-REVIEW", response.Interactions[0].SourceCode);
+        Assert.Same(response.Interactions[0], response.FindInteractionBySourceCode(" pat-review "));
     }
 
     [Fact]

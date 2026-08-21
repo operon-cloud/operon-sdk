@@ -45,6 +45,7 @@ public sealed class WorkstreamInteraction
     public string? Name { get; set; }
     public string? Description { get; set; }
     public string? Status { get; set; }
+    public string? SourceCode { get; set; }
     public string? SourceParticipantId { get; set; }
     public string? TargetParticipantId { get; set; }
     public string[]? Workstreams { get; set; }

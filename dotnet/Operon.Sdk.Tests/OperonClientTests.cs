@@ -76,6 +76,8 @@ public sealed class OperonClientTests
             Assert.EndsWith("/v1/transactions", request.RequestUri!.AbsolutePath, StringComparison.Ordinal);
             var body = ReadJsonBody(request);
             Assert.Equal("wstr-1", body.GetProperty("workstreamId").GetString());
+            Assert.Equal("int-123", body.GetProperty("interactionId").GetString());
+            Assert.False(body.TryGetProperty("interactionSourceCode", out _));
             Assert.Equal("did:test:source", body.GetProperty("sourceDid").GetString());
             Assert.Equal("did:test:target", body.GetProperty("targetDid").GetString());
             Assert.Equal("agent-1", body.GetProperty("actorExternalId").GetString());
@@ -173,6 +175,8 @@ public sealed class OperonClientTests
             var body = ReadJsonBody(request);
             Assert.Equal("manual", body.GetProperty("signature").GetProperty("value").GetString());
             Assert.Equal("wstr-9", body.GetProperty("workstreamId").GetString());
+            Assert.Equal("int-999", body.GetProperty("interactionId").GetString());
+            Assert.False(body.TryGetProperty("interactionSourceCode", out _));
 
             return StubHttpMessageHandler.Json(HttpStatusCode.OK, new
             {
@@ -279,7 +283,7 @@ public sealed class OperonClientTests
             {
                 interactions = new[]
                 {
-                    new { id = "int-1", workstreamId = "wstr-abc" }
+                    new { id = "int-1", workstreamId = "wstr-abc", sourceCode = "CLIENT-REVIEW" }
                 },
                 totalCount = 1,
                 page = 1,
@@ -299,6 +303,8 @@ public sealed class OperonClientTests
 
         Assert.Single(response.Interactions);
         Assert.Equal("int-1", response.Interactions[0].Id);
+        Assert.Equal("CLIENT-REVIEW", response.Interactions[0].SourceCode);
+        Assert.Same(response.Interactions[0], response.FindInteractionBySourceCode(" client-review "));
     }
 
     [Fact]
@@ -568,6 +574,7 @@ public sealed class OperonClientTests
             Assert.Equal("LPJNul-wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ", body.GetProperty("payloadHash").GetString());
             Assert.False(body.TryGetProperty("payloadData", out _));
             Assert.False(body.TryGetProperty("sourceCode", out _));
+            Assert.False(body.TryGetProperty("interactionSourceCode", out _));
             Assert.False(body.TryGetProperty("roiClassification", out _));
             Assert.False(body.TryGetProperty("roiCost", out _));
             Assert.False(body.TryGetProperty("roiTime", out _));
