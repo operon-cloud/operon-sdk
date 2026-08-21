@@ -130,9 +130,10 @@ describe('PAT and Session helpers', () => {
       if (url === `${BASE_URL}/v1/workstreams/wstr-override/interactions`) {
         return buildResponse({
           interactions: [
-            { id: 'int-1', workstreamId: 'wstr-override', sourceCode: ' PAT-REVIEW ' }
+            { id: 'int-1', workstreamId: 'wstr-override', sourceCode: ' PAT-REVIEW ' },
+            { id: 'int-2', workstreamId: 'wstr-override' }
           ],
-          totalCount: 1,
+          totalCount: 2,
           page: 1,
           pageSize: 1000,
           hasMore: false
@@ -147,9 +148,10 @@ describe('PAT and Session helpers', () => {
       'wstr-override'
     );
 
-    expect(response.interactions).toHaveLength(1);
+    expect(response.interactions).toHaveLength(2);
     expect(response.interactions[0].id).toBe('int-1');
     expect(response.interactions[0].sourceCode).toBe('PAT-REVIEW');
+    expect(response.interactions[1].sourceCode).toBeUndefined();
     expect(findWorkstreamInteractionBySourceCode(response, 'pat-review')?.id).toBe('int-1');
   });
 

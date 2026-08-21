@@ -616,9 +616,10 @@ describe('OperonClient', () => {
       if (url === `${BASE_URL}/v1/workstreams/wstr-abc/interactions`) {
         return buildResponse({
           interactions: [
-            { id: 'int-1', workstreamId: 'wstr-abc', sourceCode: ' CLIENT-REVIEW ' }
+            { id: 'int-1', workstreamId: 'wstr-abc', sourceCode: ' CLIENT-REVIEW ' },
+            { id: 'int-2', workstreamId: 'wstr-abc' }
           ],
-          totalCount: 1,
+          totalCount: 2,
           page: 1,
           pageSize: 1000,
           hasMore: false
@@ -638,9 +639,10 @@ describe('OperonClient', () => {
     );
 
     const response = await client.getWorkstreamInteractions();
-    expect(response.interactions).toHaveLength(1);
+    expect(response.interactions).toHaveLength(2);
     expect(response.interactions[0].id).toBe('int-1');
     expect(response.interactions[0].sourceCode).toBe('CLIENT-REVIEW');
+    expect(response.interactions[1].sourceCode).toBeUndefined();
     expect(findWorkstreamInteractionBySourceCode(response, 'client-review')?.id).toBe('int-1');
   });
 
