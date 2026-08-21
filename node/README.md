@@ -76,9 +76,11 @@ server-side secret manager; never embed them in browser or mobile code.
 
 Assume `client` is initialized for the recipes below.
 
-### Refresh catalogs and resolve source codes
+### Resolve state and interaction code names to platform IDs
 
-Use fresh Workstream and interaction data when configuration can change.
+Use configured `sourceCode` code names to discover the current Operon platform
+IDs. States are included in the Workstream response; interactions are returned
+by a separate catalog call. Refresh both when configuration can change.
 
 ```ts
 const workstream = await client.getWorkstream();
@@ -97,24 +99,27 @@ if (!interaction) {
 }
 ```
 
-The returned state and interaction IDs are the values to submit. Clone safety
-comes from resolving each Workstream's current mappings, rather than retaining
-an ID copied from another Workstream. The current Client API returns a complete
-interaction catalog with `hasMore` false at fetch time; administrators can
-change or clear mappings, so refresh and fail instead of using a stale fallback.
+The returned `stateId` and `interactionId` values are the platform IDs to
+submit. Clone safety comes from resolving each Workstream's current mappings,
+rather than retaining an ID copied from another Workstream. The current Client
+API returns a complete interaction catalog with `hasMore` false at fetch time;
+administrators can change or clear mappings, so refresh and fail instead of
+using a stale fallback.
 
-### Submit with known IDs
+### Submit using platform ID values
 
-Use direct IDs when your integration is already configured with authoritative IDs.
+Use this when your integration configuration already stores the current
+Workstream's Operon-generated state and interaction platform IDs. Do not place
+state or interaction code names in the ID fields.
 
 ```ts
-const knownStateId = 'state-owned-by-my-application';
-const knownInteractionId = 'interaction-owned-by-my-application';
+const platformStateId = 'state-id-from-operon';
+const platformInteractionId = 'interaction-id-from-operon';
 
 const transaction = await client.submitTransaction({
   correlationId: 'case-123',
-  interactionId: knownInteractionId,
-  stateId: knownStateId,
+  interactionId: platformInteractionId,
+  stateId: platformStateId,
   activeTimeSeconds: 37,
   payload: { caseId: 'case-123' }
 });
@@ -122,11 +127,29 @@ const transaction = await client.submitTransaction({
 console.log(transaction.id);
 ```
 
-Direct ID submission is authoritative and supported. It avoids a lookup, but
-the caller remains responsible for keeping those IDs aligned with the intended
+This skips code-name lookup and submits the platform ID values directly. The
+integration is responsible for keeping stored IDs aligned with the intended
 Workstream configuration.
 
-### Fetch and filter movement interactions
+### Fetch and filter Workstream states
+
+The state catalog is part of the Workstream response; there is no separate
+state-catalog request.
+
+```ts
+import { activeWorkstreamStates } from '@operoncloud/operon-sdk';
+
+const workstream = await client.getWorkstream();
+const activeStates = activeWorkstreamStates(workstream);
+for (const state of activeStates) {
+  console.log(state.id, state.name);
+}
+```
+
+`activeWorkstreamStates` filters locally and preserves Workstream order. Fetch
+the Workstream again when state configuration may have changed.
+
+### Fetch and filter Workstream interactions
 
 Use the interaction catalog to select only movement-type interactions.
 
@@ -187,8 +210,9 @@ a transaction, and only resolved IDs are submitted.
 
 The server remains authoritative for membership, ownership, and eligibility
 validation. Administrators may change or clear source-code mappings, so refresh
-catalogs and fail rather than falling back to stale IDs; direct IDs remain
-supported when they are authoritative. The SDK hashes a payload locally and
+catalogs and fail rather than falling back to stale IDs; direct platform IDs
+remain supported when the integration stores current values for the intended
+Workstream. The SDK hashes a payload locally and
 sends only its hash on the transaction wire. Signature validation separately
 sends the raw payload bytes to the Operon verification endpoint after the local
 hash check. `activeTimeSeconds` must be non-negative.

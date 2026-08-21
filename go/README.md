@@ -91,10 +91,12 @@ server-side secret manager; never embed them in browser or mobile code.
 
 ## Cookbook
 
-### Refresh catalogs and resolve source codes
+### Resolve state and interaction code names to platform IDs
 
-Use this when administrators configure source-code mappings and your application
-must discover the current IDs before submitting.
+Use this when administrators configure `sourceCode` code names and your
+application must discover the current Operon platform IDs before submitting.
+States are included in the Workstream response; interactions are returned by a
+separate catalog call.
 
 ```go
 workstream, err := client.GetWorkstream(ctx)
@@ -116,25 +118,26 @@ if interaction == nil {
 }
 ```
 
-This produces the current state and interaction IDs for the configured codes.
-Cloned Workstreams can retain source codes while receiving different IDs; fetch
-freshly after administrative changes and fail clearly when a mapping is absent—do
-not fall back implicitly to stale IDs.
+This produces the current `stateId` and `interactionId` values for the configured
+code names. Cloned Workstreams can retain code names while receiving different
+platform IDs; fetch freshly after administrative changes and fail clearly when
+a mapping is absent—do not fall back implicitly to stale IDs.
 
-### Submit with known IDs
+### Submit using platform ID values
 
-Use this when your application owns authoritative state and interaction IDs and
-does not need source-code discovery for this submission.
+Use this when your integration configuration already stores the current
+Workstream's Operon-generated state and interaction platform IDs. Do not place
+state or interaction code names in the ID fields.
 
 ```go
-knownStateID := "state-owned-by-my-application"
-knownInteractionID := "interaction-owned-by-my-application"
+platformStateID := "state-id-from-operon"
+platformInteractionID := "interaction-id-from-operon"
 activeSeconds := 37
 
 transaction, err := client.SubmitTransaction(ctx, operon.TransactionRequest{
 	CorrelationID:     "case-123",
-	InteractionID:     knownInteractionID,
-	StateID:           knownStateID,
+	InteractionID:     platformInteractionID,
+	StateID:           platformStateID,
 	ActiveTimeSeconds: &activeSeconds,
 	Payload:           []byte(`{"caseId":"case-123"}`),
 })
@@ -144,11 +147,29 @@ if err != nil {
 fmt.Println(transaction.ID)
 ```
 
-This submits the application-owned IDs directly. Direct IDs remain supported and
-are not deprecated; use them only when their lifecycle is authoritative in your
-application.
+This submits platform ID values directly and skips code-name lookup. The
+integration is responsible for keeping stored IDs aligned with the intended
+Workstream configuration.
 
-### Fetch and filter movement interactions
+### Fetch and filter Workstream states
+
+The state catalog is part of the Workstream response; there is no separate
+state-catalog request.
+
+```go
+workstream, err := client.GetWorkstream(ctx)
+if err != nil {
+	return err
+}
+for _, state := range workstream.ActiveStates() {
+	fmt.Printf("active state: %s %s\n", state.ID, state.Name)
+}
+```
+
+`ActiveStates` filters locally and preserves Workstream order. Fetch the
+Workstream again when state configuration may have changed.
+
+### Fetch and filter Workstream interactions
 
 Use this when movement interactions need different application behavior from
 touch interactions.
@@ -225,7 +246,8 @@ Source codes are discovery metadata and are not serialized in transaction JSON:
 only resolved IDs are submitted. A successful lookup can still fail server-side
 membership, ownership, or eligibility checks. Administrators can change or
 clear mappings, so refresh and fail clearly instead of using a stale fallback.
-Direct IDs remain valid when they are application-owned.
+Direct platform IDs remain valid when the integration stores current values for
+the intended Workstream.
 
 For transaction submission, the SDK hashes the payload locally and sends only
 `payloadHash`; raw payload bytes remain in the caller process. Signature

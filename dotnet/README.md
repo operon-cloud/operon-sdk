@@ -65,10 +65,12 @@ server-side secret manager; never embed them in browser or mobile code.
 
 The client-based recipes below assume an initialized variable named `client`.
 
-### Refresh catalogs and resolve source codes
+### Resolve state and interaction code names to platform IDs
 
-Use fresh Workstream and interaction catalogs when administrator-managed
-source-code configuration can change.
+Use configured `SourceCode` code names to discover the current Operon platform
+IDs. States are included in the Workstream response; interactions are returned
+by a separate catalog call. Refresh both when administrator-managed
+configuration can change.
 
 ```csharp
 var workstream = await client.GetWorkstreamAsync();
@@ -80,25 +82,26 @@ var interaction = catalog.FindInteractionBySourceCode("CLAIM_REVIEWED")
     ?? throw new InvalidOperationException("interaction mapping not configured");
 ```
 
-This resolves the current platform state and interaction IDs from the complete
-fetched interaction catalog. A cloned Workstream can retain source codes while
-receiving new generated IDs, so refresh after administrative changes and fail
-clearly when a mapping is absent instead of falling back to a stale literal ID.
+This resolves the current `StateId` and `InteractionId` platform values. A
+cloned Workstream can retain code names while receiving new generated IDs, so
+refresh after administrative changes and fail clearly when a mapping is absent
+instead of falling back to a stale literal ID.
 
-### Submit with known IDs
+### Submit using platform ID values
 
-Use direct IDs when your application already owns authoritative state and
-interaction IDs.
+Use this when your integration configuration already stores the current
+Workstream's Operon-generated state and interaction platform IDs. Do not place
+state or interaction code names in the ID fields.
 
 ```csharp
-var knownStateId = "state-owned-by-my-application";
-var knownInteractionId = "interaction-owned-by-my-application";
+var platformStateId = "state-id-from-operon";
+var platformInteractionId = "interaction-id-from-operon";
 
 var transaction = await client.SubmitTransactionAsync(new TransactionRequest
 {
     CorrelationId = "case-123",
-    InteractionId = knownInteractionId,
-    StateId = knownStateId,
+    InteractionId = platformInteractionId,
+    StateId = platformStateId,
     ActiveTimeSeconds = 37,
     PayloadBytes = """{"caseId":"case-123"}"""u8.ToArray()
 });
@@ -106,11 +109,27 @@ var transaction = await client.SubmitTransactionAsync(new TransactionRequest
 Console.WriteLine(transaction.Id);
 ```
 
-This submits the application-owned IDs directly. Direct-ID submission remains
-supported; the caller is responsible for keeping those IDs aligned with the
-intended Workstream configuration.
+This skips code-name lookup and submits the platform ID values directly. The
+integration is responsible for keeping stored IDs aligned with the intended
+Workstream configuration.
 
-### Fetch and filter movement interactions
+### Fetch and filter Workstream states
+
+The state catalog is part of the Workstream response; there is no separate
+state-catalog request.
+
+```csharp
+var workstream = await client.GetWorkstreamAsync();
+foreach (var state in workstream.ActiveStates())
+{
+    Console.WriteLine($"{state.Id} {state.Name}");
+}
+```
+
+`ActiveStates` filters locally and preserves Workstream order. Fetch the
+Workstream again when state configuration may have changed.
+
+### Fetch and filter Workstream interactions
 
 Use the interaction catalog when movement interactions need distinct
 application handling.
@@ -178,8 +197,9 @@ Source codes are discovery metadata only and are never serialized in transaction
 JSON; only resolved platform IDs are submitted. Successful lookup does not
 bypass the server's membership, ownership, or eligibility authority. An
 administrator can remove or replace a mapping, so refresh catalogs and fail
-clearly instead of using a stale implicit fallback. Direct IDs remain supported
-when they are authoritative.
+clearly instead of using a stale implicit fallback. Direct platform IDs remain
+supported when the integration stores current values for the intended
+Workstream.
 
 For transaction submission, the SDK hashes payload bytes locally and sends only
 `payloadHash` on the transaction wire. Signature validation is different: it

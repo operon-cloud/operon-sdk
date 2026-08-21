@@ -86,10 +86,12 @@ server-side secret manager; never embed them in browser or mobile code.
 
 The client-based recipes assume an initialized `client` from the quickstart.
 
-### Refresh catalogs and resolve source codes
+### Resolve state and interaction code names to platform IDs
 
-Use this when Workstream configuration may have changed and the application
-needs the current platform IDs.
+Use configured `sourceCode` code names to discover the current Operon platform
+IDs. States are included in the Workstream response; interactions are returned
+by a separate catalog call. Refresh both when Workstream configuration may have
+changed.
 
 ```java
 var workstream = client.getWorkstream();
@@ -103,26 +105,27 @@ var interaction = interactions.findInteractionBySourceCode("CLAIM_REVIEWED")
         new IllegalStateException("interaction mapping not configured"));
 ```
 
-The result is the current state ID and interaction ID for submission. Source
-codes make the configuration clone-safe because a cloned Workstream can retain
-them while receiving new generated IDs. Refresh after administrative changes
-and fail clearly when a mapping is missing instead of falling back to a stale
-ID.
+The result is the current `stateId` and `interactionId` values for submission.
+Code names make the configuration clone-safe because a cloned Workstream can
+retain them while receiving new generated IDs. Refresh after administrative
+changes and fail clearly when a mapping is missing instead of falling back to a
+stale ID.
 
-### Submit with known IDs
+### Submit using platform ID values
 
-Use this when the application already owns authoritative state and interaction
-IDs.
+Use this when your integration configuration already stores the current
+Workstream's Operon-generated state and interaction platform IDs. Do not place
+state or interaction code names in the ID fields.
 
 ```java
-String knownStateId = "state-owned-by-my-application";
-String knownInteractionId = "interaction-owned-by-my-application";
+String platformStateId = "state-id-from-operon";
+String platformInteractionId = "interaction-id-from-operon";
 
 var transaction = client.submitTransaction(
     TransactionRequest.builder()
         .correlationId("case-123")
-        .interactionId(knownInteractionId)
-        .stateId(knownStateId)
+        .interactionId(platformInteractionId)
+        .stateId(platformStateId)
         .activeTimeSeconds(37)
         .payload("{\"caseId\":\"case-123\"}")
         .build()
@@ -130,10 +133,26 @@ var transaction = client.submitTransaction(
 System.out.println(transaction.id());
 ```
 
-This submits the application-owned IDs directly. Direct-ID submission remains
-supported and is not deprecated; the caller owns the lifecycle of those IDs.
+This skips code-name lookup and submits the platform ID values directly. The
+integration is responsible for keeping stored IDs aligned with the intended
+Workstream configuration.
 
-### Fetch and filter movement interactions
+### Fetch and filter Workstream states
+
+The state catalog is part of the Workstream response; there is no separate
+state-catalog request.
+
+```java
+var workstream = client.getWorkstream();
+workstream.activeStates().forEach(state ->
+    System.out.println(state.id() + " " + state.name())
+);
+```
+
+`activeStates` filters locally and preserves Workstream order. Fetch the
+Workstream again when state configuration may have changed.
+
+### Fetch and filter Workstream interactions
 
 Use this when movement interactions need different application behavior from
 other interaction types.
@@ -209,7 +228,8 @@ The server remains authoritative for Workstream membership, ownership, and
 submission eligibility, so a successful local lookup does not guarantee a
 successful submission. Administrators can change or remove mappings; refresh
 catalogs and fail clearly rather than using a stale implicit fallback. Direct
-IDs remain supported when the application owns authoritative values.
+platform IDs remain supported when the integration stores current values for
+the intended Workstream.
 
 For transaction submission, the SDK hashes payload bytes locally with SHA-256,
 and the transaction wire sends only `payloadHash`, not the raw payload.

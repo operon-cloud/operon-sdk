@@ -65,9 +65,11 @@ server-side secret manager; never embed them in browser or mobile code.
 
 These recipes assume `client` is initialized.
 
-### Refresh catalogs and resolve source codes
+### Resolve state and interaction code names to platform IDs
 
-Use fresh Workstream and interaction catalogs when administrator-managed
+Use configured `source_code` code names to discover the current Operon platform
+IDs. States are included in the Workstream response; interactions are returned
+by a separate catalog call. Refresh both when administrator-managed
 configuration can change.
 
 ```python
@@ -82,22 +84,24 @@ if interaction is None:
     raise RuntimeError("interaction mapping not configured")
 ```
 
-The returned state and interaction IDs are the current values to submit.
-Cloned Workstreams can retain source codes while receiving different generated
-IDs, so refresh after administrative changes and fail clearly instead of using
-a stale fallback. The client interaction catalog is complete at fetch time.
+The returned `state_id` and `interaction_id` values are the current platform IDs
+to submit. Cloned Workstreams can retain code names while receiving different
+generated IDs, so refresh after administrative changes and fail clearly instead
+of using a stale fallback. The client interaction catalog is complete at fetch
+time.
 
-### Submit with known IDs
+### Submit using platform ID values
 
-Use direct IDs when your integration already owns authoritative state and
-interaction IDs.
+Use this when your integration configuration already stores the current
+Workstream's Operon-generated state and interaction platform IDs. Do not place
+state or interaction code names in the ID fields.
 
 ```python
-known_state_id = "state-owned-by-my-application"
-known_interaction_id = "interaction-owned-by-my-application"
+platform_state_id = "state-id-from-operon"
+platform_interaction_id = "interaction-id-from-operon"
 
-request = TransactionRequest.new("case-123", known_interaction_id)
-request.state_id = known_state_id
+request = TransactionRequest.new("case-123", platform_interaction_id)
+request.state_id = platform_state_id
 request.active_time_seconds = 37
 request.with_payload_bytes(b'{"caseId":"case-123"}')
 
@@ -105,11 +109,25 @@ transaction = await client.submit_transaction(request)
 print(transaction.id)
 ```
 
-This submits the application-owned IDs directly. Direct-ID submission remains
-supported and is not deprecated; the caller is responsible for keeping those
-IDs aligned with the intended Workstream.
+This skips code-name lookup and submits the platform ID values directly. The
+integration is responsible for keeping stored IDs aligned with the intended
+Workstream configuration.
 
-### Fetch and filter movement interactions
+### Fetch and filter Workstream states
+
+The state catalog is part of the Workstream response; there is no separate
+state-catalog request.
+
+```python
+workstream = await client.get_workstream()
+for state in workstream.active_states():
+    print(state.id, state.name)
+```
+
+`active_states` filters locally and preserves Workstream order. Fetch the
+Workstream again when state configuration may have changed.
+
+### Fetch and filter Workstream interactions
 
 Use the interaction catalog to select movement-type interactions for distinct
 application behavior.
@@ -178,7 +196,8 @@ eligibility checks because the server remains authoritative.
 
 Administrators can change or clear mappings, so refresh catalogs after those
 changes and fail clearly instead of silently using a stale ID. Direct-ID
-submission remains supported for application-owned authoritative IDs.
+submission remains supported when the integration stores current platform IDs
+for the intended Workstream.
 
 Payload bytes are hashed locally with SHA-256, and only `payloadHash` is sent on
 the transaction wire. Signature validation separately sends the raw payload

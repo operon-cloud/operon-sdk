@@ -78,9 +78,12 @@ server-side secret manager; never embed them in browser or mobile code.
 
 These recipes assume an initialized `client`.
 
-### Refresh catalogs and resolve source codes
+### Resolve state and interaction code names to platform IDs
 
-Use fresh Workstream and interaction catalogs when administrator-managed configuration can change.
+Use configured `source_code` code names to discover the current Operon platform
+IDs. States are included in the Workstream response; interactions are returned
+by a separate catalog call. Refresh both when administrator-managed
+configuration can change.
 
 ```rust,ignore
 let workstream = client.get_workstream(None).await?;
@@ -94,21 +97,24 @@ let interaction = catalog
     .ok_or_else(|| OperonError::validation("interaction mapping not configured"))?;
 ```
 
-The returned state and interaction IDs are the current values to submit.
-Cloned Workstreams can retain source codes while receiving different generated
-IDs, so refresh after administrative changes and fail clearly instead of using
-a stale fallback. The interaction fetch returns the complete current catalog.
+The returned `state_id` and `interaction_id` values are the current platform IDs
+to submit. Cloned Workstreams can retain code names while receiving different
+generated IDs, so refresh after administrative changes and fail clearly instead
+of using a stale fallback. The interaction fetch returns the complete current
+catalog.
 
-### Submit with known IDs
+### Submit using platform ID values
 
-Use direct IDs when your integration already owns authoritative state and interaction IDs.
+Use this when your integration configuration already stores the current
+Workstream's Operon-generated state and interaction platform IDs. Do not place
+state or interaction code names in the ID fields.
 
 ```rust,ignore
-let known_state_id = "state-owned-by-my-application";
-let known_interaction_id = "interaction-owned-by-my-application";
+let platform_state_id = "state-id-from-operon";
+let platform_interaction_id = "interaction-id-from-operon";
 
-let request = TransactionRequest::new("case-123", known_interaction_id)?
-    .with_state_id(known_state_id)
+let request = TransactionRequest::new("case-123", platform_interaction_id)?
+    .with_state_id(platform_state_id)
     .with_active_time_seconds(37)
     .with_payload_bytes(br#"{"caseId":"case-123"}"#);
 
@@ -116,11 +122,26 @@ let transaction = client.submit_transaction(request).await?;
 println!("{}", transaction.id);
 ```
 
-This submits the application-owned IDs directly. Direct-ID submission remains
-supported and is not deprecated; the caller is responsible for keeping those
-IDs aligned with the intended Workstream.
+This skips code-name lookup and submits the platform ID values directly. The
+integration is responsible for keeping stored IDs aligned with the intended
+Workstream configuration.
 
-### Fetch and filter movement interactions
+### Fetch and filter Workstream states
+
+The state catalog is part of the Workstream response; there is no separate
+state-catalog request.
+
+```rust,ignore
+let workstream = client.get_workstream(None).await?;
+for state in workstream.active_states() {
+    println!("{} {}", state.id, state.name);
+}
+```
+
+`active_states` filters locally and preserves Workstream order. Fetch the
+Workstream again when state configuration may have changed.
+
+### Fetch and filter Workstream interactions
 
 Use the interaction catalog to select movement-type interactions for distinct application behavior.
 
@@ -190,7 +211,8 @@ or eligibility checks because the server remains authoritative.
 
 Administrators can change or clear mappings, so refresh catalogs after those
 changes and fail clearly instead of silently using a stale ID. Direct-ID
-submission remains supported for application-owned authoritative IDs.
+submission remains supported when the integration stores current platform IDs
+for the intended Workstream.
 
 When payload bytes are supplied, the SDK computes their SHA-256 hash locally;
 transaction submission sends only `payloadHash`, not the payload bytes.
