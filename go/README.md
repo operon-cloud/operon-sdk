@@ -11,9 +11,10 @@ go get github.com/operon-cloud/operon-sdk/go@v1.5.0
 
 ## Complete quickstart
 
-Set `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`, then run this program. Omitting
-the optional Workstream ID argument makes the SDK use the authenticated token's
-Workstream context; passing one explicitly overrides that context.
+Set `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`. Put both blocks below in the
+same `main` package.
+
+### 1. Create one reusable client
 
 ```go
 package main
@@ -28,25 +29,33 @@ import (
 )
 
 func main() {
-	if err := run(context.Background()); err != nil {
-		panic(err)
-	}
-}
-
-func run(ctx context.Context) error {
+	ctx := context.Background()
 	client, err := operon.NewClient(operon.Config{
 		ClientID:     os.Getenv("OPERON_CLIENT_ID"),
 		ClientSecret: os.Getenv("OPERON_CLIENT_SECRET"),
 	})
 	if err != nil {
-		return err
+		panic(err)
 	}
 	defer client.Close()
 
 	if err := client.Init(ctx); err != nil {
-		return err
+		panic(err)
 	}
 
+	if err := submitClaimReview(ctx, client); err != nil {
+		panic(err)
+	}
+}
+```
+
+### 2. Submit transactions with the reusable client
+
+Call this operation whenever work is completed; do not create another client
+inside it.
+
+```go
+func submitClaimReview(ctx context.Context, client *operon.Client) error {
 	workstream, err := client.GetWorkstream(ctx)
 	if err != nil {
 		return err
@@ -83,11 +92,24 @@ func run(ctx context.Context) error {
 }
 ```
 
+Omitting the optional Workstream ID argument makes the SDK use the authenticated
+token's Workstream context; passing one explicitly overrides that context.
+
 ## Authentication
 
 External integrations use Operon-issued client credentials. The SDK exchanges
 them for short-lived access tokens and manages renewal. Store credentials in a
 server-side secret manager; never embed them in browser or mobile code.
+
+## Client lifecycle
+
+Create one `Client` per Operon credential configuration and reuse it for the
+application lifetime. Call `Init` once during startup to surface authentication
+errors early. Client operations also initialize lazily, so do not create or
+initialize a client for every request or transaction. The client caches and
+renews access tokens automatically. Call `Close` once during application
+shutdown. In serverless code, create the client at package scope so warm
+invocations can reuse it; use separate clients for separate credential sets.
 
 ## Cookbook
 

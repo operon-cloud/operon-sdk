@@ -10,10 +10,13 @@ dotnet add package Operon.Sdk --version 1.5.0
 
 ## Complete quickstart
 
-Set `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`, then use this complete C#
-top-level program to resolve source codes and submit one transaction:
+Set `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`, then put both blocks below in
+the same C# top-level program.
+
+### 1. Create one reusable client
 
 ```csharp
+using System;
 using System.Text.Json;
 using Operon.Sdk;
 using Operon.Sdk.Models;
@@ -25,7 +28,14 @@ var config = new OperonConfig(
 
 await using var client = new OperonClient(config);
 await client.InitAsync();
+```
 
+### 2. Submit transactions with the reusable client
+
+Use the same `client` whenever work is completed; do not construct another
+`OperonClient` inside the request path.
+
+```csharp
 var workstream = await client.GetWorkstreamAsync();
 var state = workstream.FindStateBySourceCode("READY_FOR_REVIEW")
     ?? throw new InvalidOperationException("state mapping not configured");
@@ -60,6 +70,17 @@ complete Workstream interaction catalog under the current Client API contract.
 External integrations use Operon-issued client credentials. The SDK exchanges
 them for short-lived access tokens and manages renewal. Store credentials in a
 server-side secret manager; never embed them in browser or mobile code.
+
+## Client lifecycle
+
+Create one `OperonClient` per Operon credential configuration and reuse it for
+the application lifetime, typically as a dependency-injection singleton. Call
+`InitAsync` once during startup to surface authentication errors early. Client
+operations also initialize lazily, so do not create or initialize a client for
+every request or transaction. The client caches and renews access tokens
+automatically. Dispose it once during application shutdown. In serverless code,
+retain the client outside the handler so warm invocations can reuse it; use
+separate clients for separate credential sets.
 
 ## Cookbook
 

@@ -14,8 +14,10 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 ## Complete quickstart
 
-Set `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`, then run this complete
-program to resolve current source-code mappings and submit a transaction:
+Set `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`, then put both blocks below in
+the same Rust source file.
+
+### 1. Create one reusable client
 
 ```rust,no_run
 use std::error::Error;
@@ -30,32 +32,39 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .client_secret(std::env::var("OPERON_CLIENT_SECRET")?)
         .build()?;
     let client = OperonClient::new(config)?;
+    client.init().await?;
 
-    let result: Result<_, OperonError> = async {
-        client.init().await?;
-
-        let workstream = client.get_workstream(None).await?;
-        let state = workstream
-            .find_state_by_source_code("READY_FOR_REVIEW")
-            .ok_or_else(|| OperonError::validation("state mapping not configured"))?;
-
-        let catalog = client.get_workstream_interactions(None).await?;
-        let interaction = catalog
-            .find_interaction_by_source_code("CLAIM_REVIEWED")
-            .ok_or_else(|| OperonError::validation("interaction mapping not configured"))?;
-
-        let request = TransactionRequest::new("case-123", interaction.id.clone())?
-            .with_state_id(state.id.clone())
-            .with_state_label(state.name.clone())
-            .with_active_time_seconds(37)
-            .with_payload_bytes(br#"{"caseId":"case-123"}"#);
-
-        client.submit_transaction(request).await
-    }
-    .await;
-
+    let result = submit_claim_review(&client).await;
     client.close().await;
-    let transaction = result?;
+    result?;
+    Ok(())
+}
+```
+
+### 2. Submit transactions with the reusable client
+
+Call this operation whenever work is completed; do not construct another
+`OperonClient` inside it.
+
+```rust,no_run
+async fn submit_claim_review(client: &OperonClient) -> Result<(), OperonError> {
+    let workstream = client.get_workstream(None).await?;
+    let state = workstream
+        .find_state_by_source_code("READY_FOR_REVIEW")
+        .ok_or_else(|| OperonError::validation("state mapping not configured"))?;
+
+    let catalog = client.get_workstream_interactions(None).await?;
+    let interaction = catalog
+        .find_interaction_by_source_code("CLAIM_REVIEWED")
+        .ok_or_else(|| OperonError::validation("interaction mapping not configured"))?;
+
+    let request = TransactionRequest::new("case-123", interaction.id.clone())?
+        .with_state_id(state.id.clone())
+        .with_state_label(state.name.clone())
+        .with_active_time_seconds(37)
+        .with_payload_bytes(br#"{"caseId":"case-123"}"#);
+
+    let transaction = client.submit_transaction(request).await?;
     println!("{}", transaction.id);
     Ok(())
 }
@@ -63,16 +72,27 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
 Passing `None` to the Workstream and catalog methods uses the authenticated
 token's Workstream context; `Some(workstream_id)` is an explicit override. The
-single client remains alive from initialization through submission. The result
-block preserves any SDK error until after `close().await` completes cleanup.
-Rust `close` returns `()`, so there is no separate cleanup error to overwrite
-the operation result.
+single client remains alive from initialization through submission. The
+standalone example preserves any SDK error until after `close().await` completes
+cleanup. Rust `close` returns `()`, so there is no cleanup error to overwrite the
+operation result.
 
 ## Authentication
 
 External integrations use Operon-issued client credentials. The SDK exchanges
 them for short-lived access tokens and manages renewal. Store credentials in a
 server-side secret manager; never embed them in browser or mobile code.
+
+## Client lifecycle
+
+Create one `OperonClient` per Operon credential configuration and reuse it for
+the application lifetime. Call `init` once during startup to surface
+authentication errors early. Client operations also initialize lazily, so do
+not create or initialize a client for every request or transaction. The client
+caches and renews access tokens automatically. Call `close` once during
+application shutdown. Store the client in shared application state so handlers
+and warm serverless invocations can reuse it; use separate clients for separate
+credential sets.
 
 ## Cookbook
 

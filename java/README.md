@@ -23,64 +23,95 @@ implementation("cloud.operon:operon-sdk:1.5.0")
 ## Complete quickstart
 
 Set `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`, save this as
-`SubmitClaimReview.java`, and run it with the SDK on the classpath.
+`SubmitClaimReview.java`, and place both blocks below in that class.
+
+### 1. Create one reusable client
 
 ```java
 import cloud.operon.sdk.Config;
 import cloud.operon.sdk.OperonClient;
 import cloud.operon.sdk.TransactionRequest;
 
-public final class SubmitClaimReview {
-    private SubmitClaimReview() {
-    }
+public final class SubmitClaimReview implements AutoCloseable {
+    private final OperonClient client;
 
-    public static void main(String[] args) throws Exception {
+    private SubmitClaimReview() throws Exception {
         Config config = Config.builder()
             .clientId(System.getenv("OPERON_CLIENT_ID"))
             .clientSecret(System.getenv("OPERON_CLIENT_SECRET"))
             .build();
 
-        try (OperonClient client = new OperonClient(config)) {
-            client.init();
+        client = new OperonClient(config);
+        client.init();
+    }
 
-            var workstream = client.getWorkstream();
-            var state = workstream.findStateBySourceCode("READY_FOR_REVIEW")
-                .orElseThrow(() ->
-                    new IllegalStateException("state mapping not configured"));
-
-            var interactions = client.getWorkstreamInteractions();
-            var interaction = interactions
-                .findInteractionBySourceCode("CLAIM_REVIEWED")
-                .orElseThrow(() ->
-                    new IllegalStateException("interaction mapping not configured"));
-
-            var transaction = client.submitTransaction(
-                TransactionRequest.builder()
-                    .correlationId("case-123")
-                    .interactionId(interaction.id())
-                    .stateId(state.id())
-                    .stateLabel(state.name())
-                    .activeTimeSeconds(37)
-                    .payload("{\"caseId\":\"case-123\"}")
-                    .build()
-            );
-
-            System.out.println(transaction.id());
+    public static void main(String[] args) throws Exception {
+        try (SubmitClaimReview application = new SubmitClaimReview()) {
+            application.submitClaimReview();
         }
+    }
+```
+
+### 2. Submit transactions with the reusable client
+
+Call this method whenever work is completed; do not construct another
+`OperonClient` inside it.
+
+```java
+    private void submitClaimReview() throws Exception {
+        var workstream = client.getWorkstream();
+        var state = workstream.findStateBySourceCode("READY_FOR_REVIEW")
+            .orElseThrow(() ->
+                new IllegalStateException("state mapping not configured"));
+
+        var interactions = client.getWorkstreamInteractions();
+        var interaction = interactions
+            .findInteractionBySourceCode("CLAIM_REVIEWED")
+            .orElseThrow(() ->
+                new IllegalStateException("interaction mapping not configured"));
+
+        var transaction = client.submitTransaction(
+            TransactionRequest.builder()
+                .correlationId("case-123")
+                .interactionId(interaction.id())
+                .stateId(state.id())
+                .stateLabel(state.name())
+                .activeTimeSeconds(37)
+                .payload("{\"caseId\":\"case-123\"}")
+                .build()
+        );
+
+        System.out.println(transaction.id());
+    }
+
+    @Override
+    public void close() {
+        client.close();
     }
 }
 ```
 
-The one try-with-resources scope covers initialization through submission and
-calls `close()` on both success and error paths. Omitting a Workstream ID uses
-the authenticated token's Workstream context; passing an ID to
-`getWorkstream`, the catalog methods, or the request is an explicit override.
+The application-level try-with-resources scope calls `close()` on both success
+and error paths. Omitting a Workstream ID uses the authenticated token's
+Workstream context; passing an ID to `getWorkstream`, the catalog methods, or
+the request is an explicit override.
 
 ## Authentication
 
 External integrations use Operon-issued client credentials. The SDK exchanges
 them for short-lived access tokens and manages renewal. Store credentials in a
 server-side secret manager; never embed them in browser or mobile code.
+
+## Client lifecycle
+
+Create one `OperonClient` per Operon credential configuration and reuse it for
+the application lifetime. Call `init` once during startup to surface
+authentication errors early. Client operations also initialize lazily, so do
+not create or initialize a client for every request or transaction. The client
+caches and renews access tokens automatically. Call `close` once during
+application shutdown. In serverless code, retain the client outside the handler
+so warm invocations can reuse it; use separate clients for separate credential
+sets.
 
 ## Cookbook
 

@@ -11,8 +11,9 @@ npm install @operoncloud/operon-sdk@1.5.0
 
 ## Complete quickstart
 
-This ESM TypeScript example resolves configured source codes and submits a
-transaction with client credentials.
+This ESM TypeScript example separates application startup from transaction use.
+
+### 1. Create one reusable client
 
 ```ts
 import {
@@ -29,9 +30,16 @@ const client = new OperonClient(
   })
 );
 
-try {
-  await client.init();
+await client.init();
+```
 
+### 2. Submit transactions with the reusable client
+
+Call this operation whenever work is completed; do not construct another
+`OperonClient` inside it.
+
+```ts
+async function submitClaimReview(client: OperonClient): Promise<void> {
   const workstream = await client.getWorkstream();
   const state = findWorkstreamStateBySourceCode(workstream, 'READY_FOR_REVIEW');
   if (!state) {
@@ -57,7 +65,12 @@ try {
   });
 
   console.log(transaction.id);
+}
+
+try {
+  await submitClaimReview(client);
 } finally {
+  // In a long-running service, move this to the application shutdown hook.
   await client.close();
 }
 ```
@@ -71,6 +84,17 @@ override.
 External integrations use Operon-issued client credentials. The SDK exchanges
 them for short-lived access tokens and manages renewal. Store credentials in a
 server-side secret manager; never embed them in browser or mobile code.
+
+## Client lifecycle
+
+Create one `OperonClient` per Operon credential configuration and reuse it for
+the application lifetime. Call `init` once during startup to surface
+authentication errors early. Client operations also initialize lazily, so do
+not create or initialize a client for every request or transaction. The client
+caches and renews access tokens automatically. Call `close` once during
+application shutdown. In serverless code, create the client outside the handler
+so warm invocations can reuse it; use separate clients for separate credential
+sets.
 
 ## Cookbook
 

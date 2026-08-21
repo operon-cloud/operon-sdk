@@ -11,8 +11,10 @@ pip install operon-sdk==1.5.0
 
 ## Complete quickstart
 
-Set `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`, then run this complete async
-example to resolve configured source codes and submit a transaction.
+Set `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`. Put both blocks below in the
+same Python module.
+
+### 1. Create one reusable client
 
 ```python
 import asyncio
@@ -23,27 +25,41 @@ from operon_sdk.models import TransactionRequest
 
 async def main() -> None:
     config = OperonConfig.from_env()
-    async with OperonClient(config) as client:
-        await client.init()
+    client = OperonClient(config)
+    await client.init()
 
-        workstream = await client.get_workstream()
-        state = workstream.find_state_by_source_code("READY_FOR_REVIEW")
-        if state is None:
-            raise RuntimeError("state mapping not configured")
+    try:
+        await submit_claim_review(client)
+    finally:
+        # In a long-running service, move this to application shutdown.
+        await client.aclose()
+```
 
-        catalog = await client.get_workstream_interactions()
-        interaction = catalog.find_interaction_by_source_code("CLAIM_REVIEWED")
-        if interaction is None:
-            raise RuntimeError("interaction mapping not configured")
+### 2. Submit transactions with the reusable client
 
-        request = TransactionRequest.new("case-123", interaction.id)
-        request.state_id = state.id
-        request.state_label = state.name
-        request.active_time_seconds = 37
-        request.with_payload_bytes(b'{"caseId":"case-123"}')
+Call this operation whenever work is completed; do not construct another
+`OperonClient` inside it.
 
-        transaction = await client.submit_transaction(request)
-        print(transaction.id)
+```python
+async def submit_claim_review(client: OperonClient) -> None:
+    workstream = await client.get_workstream()
+    state = workstream.find_state_by_source_code("READY_FOR_REVIEW")
+    if state is None:
+        raise RuntimeError("state mapping not configured")
+
+    catalog = await client.get_workstream_interactions()
+    interaction = catalog.find_interaction_by_source_code("CLAIM_REVIEWED")
+    if interaction is None:
+        raise RuntimeError("interaction mapping not configured")
+
+    request = TransactionRequest.new("case-123", interaction.id)
+    request.state_id = state.id
+    request.state_label = state.name
+    request.active_time_seconds = 37
+    request.with_payload_bytes(b'{"caseId":"case-123"}')
+
+    transaction = await client.submit_transaction(request)
+    print(transaction.id)
 
 
 asyncio.run(main())
@@ -52,14 +68,25 @@ asyncio.run(main())
 When omitted, the Workstream ID comes from the authenticated token context. The
 optional `workstream_id` arguments on `get_workstream`,
 `get_workstream_interactions`, and `get_workstream_participants` are explicit
-overrides. The async context manager awaits client cleanup on both success and
-error paths.
+overrides. The standalone example closes the client on both success and error
+paths.
 
 ## Authentication
 
 External integrations use Operon-issued client credentials. The SDK exchanges
 them for short-lived access tokens and manages renewal. Store credentials in a
 server-side secret manager; never embed them in browser or mobile code.
+
+## Client lifecycle
+
+Create one `OperonClient` per Operon credential configuration and reuse it for
+the application's async lifetime. Call `init` once during startup to surface
+authentication errors early. Client operations also initialize lazily, so do
+not create or initialize a client for every request or transaction. The client
+caches and renews access tokens automatically. Call `aclose` once during
+application shutdown. In serverless code, create the client outside the handler
+within the shared event-loop lifecycle; use separate clients for separate
+credential sets.
 
 ## Cookbook
 
