@@ -4,6 +4,9 @@
 .vscode/
 .idea/
 
+# Internal SDK planning documents are versioned in operon-platform.
+/docs/superpowers/
+
 # Generic build artifacts
 bin/
 target/
