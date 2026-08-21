@@ -194,8 +194,10 @@ async fn submit_transaction_with_pat_uses_claim_workstream_and_source() {
     assert_eq!(body["workstreamId"], "wrk-claims");
     assert_eq!(body["sourceDid"], "did:test:source");
     assert_eq!(body["activeTimeSeconds"], 0);
+    assert_eq!(body["interactionId"], "int-1");
     assert!(body.get("payloadData").is_none());
     assert!(body.get("sourceCode").is_none());
+    assert!(body.get("interactionSourceCode").is_none());
     assert!(body.get("label").is_none());
 }
 
@@ -267,7 +269,8 @@ async fn pat_helpers_validate_signature_and_fetch_workstream_interactions() {
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "interactions": [{
                 "id": "int-1",
-                "channelId": "wrk-claims"
+                "channelId": "wrk-claims",
+                "sourceCode": "PAT-REVIEW"
             }],
             "totalCount": 1,
             "page": 1,
@@ -317,4 +320,11 @@ async fn pat_helpers_validate_signature_and_fetch_workstream_interactions() {
 
     assert_eq!(interactions.interactions.len(), 1);
     assert_eq!(interactions.interactions[0].workstream_id, "wrk-claims");
+    assert_eq!(
+        interactions
+            .find_interaction_by_source_code(" pat-review ")
+            .unwrap()
+            .id,
+        "int-1"
+    );
 }

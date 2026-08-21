@@ -981,6 +981,12 @@ pub struct WorkstreamInteraction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     #[serde(
+        rename = "sourceCode",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub source_code: Option<String>,
+    #[serde(
         rename = "sourceParticipantId",
         default,
         skip_serializing_if = "Option::is_none"
@@ -1048,6 +1054,23 @@ pub struct WorkstreamInteractionsResponse {
 }
 
 impl WorkstreamInteractionsResponse {
+    pub fn find_interaction_by_source_code(
+        &self,
+        source_code: &str,
+    ) -> Option<&WorkstreamInteraction> {
+        let needle = normalized(source_code);
+        (!needle.is_empty())
+            .then(|| {
+                self.interactions.iter().find(|interaction| {
+                    interaction
+                        .source_code
+                        .as_deref()
+                        .is_some_and(|value| normalized(value) == needle)
+                })
+            })
+            .flatten()
+    }
+
     pub fn normalize_aliases(&mut self) {
         for interaction in &mut self.interactions {
             interaction.normalize_aliases();

@@ -822,6 +822,7 @@ async fn manual_signature_submission_is_hash_only_omits_absent_fields_and_keeps_
     for absent in [
         "payloadData",
         "sourceCode",
+        "interactionSourceCode",
         "label",
         "tags",
         "roiClassification",
@@ -1214,7 +1215,8 @@ async fn workstream_dataset_methods_use_token_workstream() {
                 "id": "int-1",
                 "channelId": "wrk-1",
                 "sourceParticipantId": "p-1",
-                "targetParticipantId": "p-2"
+                "targetParticipantId": "p-2",
+                "sourceCode": "CLAIM-REVIEW"
             }],
             "totalCount": 1,
             "page": 1,
@@ -1257,6 +1259,13 @@ async fn workstream_dataset_methods_use_token_workstream() {
     let interactions = client.get_workstream_interactions(None).await.unwrap();
     assert_eq!(interactions.interactions.len(), 1);
     assert_eq!(interactions.interactions[0].workstream_id, "wrk-1");
+    assert_eq!(
+        interactions
+            .find_interaction_by_source_code(" claim-review ")
+            .unwrap()
+            .id,
+        "int-1"
+    );
 
     let participants = client.get_workstream_participants(None).await.unwrap();
     assert_eq!(participants.participants.len(), 1);
