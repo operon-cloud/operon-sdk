@@ -6,7 +6,7 @@ fn interaction_source_code_decodes_and_finds_first_normalized_match_without_muta
         "interactions": [
             { "id": "missing", "status": "active" },
             { "id": "active-first", "status": "active", "sourceCode": "  Review-Code  " },
-            { "id": "inactive-duplicate", "status": "inactive", "sourceCode": "review-code" },
+            { "id": "inactive", "status": "inactive", "sourceCode": "INACTIVE-CODE" },
             { "id": "archived-duplicate", "status": "archived", "sourceCode": "REVIEW-CODE" },
             { "id": "archived-distinct", "status": "archived", "sourceCode": "ARCHIVED-CODE" },
             { "id": "status-missing", "sourceCode": "STATUSLESS-CODE" },
@@ -47,6 +47,13 @@ fn interaction_source_code_decodes_and_finds_first_normalized_match_without_muta
             .unwrap()
             .id,
         "archived-distinct"
+    );
+    assert_eq!(
+        response
+            .find_interaction_by_source_code(" inactive-code ")
+            .unwrap()
+            .id,
+        "inactive"
     );
     assert_eq!(
         response

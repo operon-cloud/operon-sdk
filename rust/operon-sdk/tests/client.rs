@@ -815,6 +815,7 @@ async fn manual_signature_submission_is_hash_only_omits_absent_fields_and_keeps_
         .unwrap();
     let body: serde_json::Value = serde_json::from_slice(&submission.body).unwrap();
     assert_eq!(body["payloadHash"], hash_bytes(payload));
+    assert_eq!(body["interactionId"], "int-123");
     assert_eq!(body["activeTimeSeconds"], 0);
     assert_eq!(body["state"], "triage");
     assert_eq!(body["stateId"], "state-1");
@@ -1211,14 +1212,20 @@ async fn workstream_dataset_methods_use_token_workstream() {
     Mock::given(method("GET"))
         .and(path("/v1/workstreams/wrk-1/interactions"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "interactions": [{
-                "id": "int-1",
-                "channelId": "wrk-1",
-                "sourceParticipantId": "p-1",
-                "targetParticipantId": "p-2",
-                "sourceCode": "CLAIM-REVIEW"
-            }],
-            "totalCount": 1,
+            "interactions": [
+                {
+                    "id": "int-1",
+                    "channelId": "wrk-1",
+                    "sourceParticipantId": "p-1",
+                    "targetParticipantId": "p-2",
+                    "sourceCode": "CLAIM-REVIEW"
+                },
+                {
+                    "id": "int-no-source-code",
+                    "channelId": "wrk-1"
+                }
+            ],
+            "totalCount": 2,
             "page": 1,
             "pageSize": 50,
             "hasMore": false
@@ -1257,8 +1264,9 @@ async fn workstream_dataset_methods_use_token_workstream() {
     assert_workstream_state_contract(&workstream);
 
     let interactions = client.get_workstream_interactions(None).await.unwrap();
-    assert_eq!(interactions.interactions.len(), 1);
+    assert_eq!(interactions.interactions.len(), 2);
     assert_eq!(interactions.interactions[0].workstream_id, "wrk-1");
+    assert_eq!(interactions.interactions[1].source_code, None);
     assert_eq!(
         interactions
             .find_interaction_by_source_code(" claim-review ")

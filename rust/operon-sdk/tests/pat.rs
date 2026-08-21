@@ -267,12 +267,18 @@ async fn pat_helpers_validate_signature_and_fetch_workstream_interactions() {
     Mock::given(method("GET"))
         .and(path("/v1/workstreams/wrk-claims/interactions"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "interactions": [{
-                "id": "int-1",
-                "channelId": "wrk-claims",
-                "sourceCode": "PAT-REVIEW"
-            }],
-            "totalCount": 1,
+            "interactions": [
+                {
+                    "id": "int-1",
+                    "channelId": "wrk-claims",
+                    "sourceCode": "PAT-REVIEW"
+                },
+                {
+                    "id": "int-no-source-code",
+                    "channelId": "wrk-claims"
+                }
+            ],
+            "totalCount": 2,
             "page": 1,
             "pageSize": 50,
             "hasMore": false
@@ -318,8 +324,9 @@ async fn pat_helpers_validate_signature_and_fetch_workstream_interactions() {
     .await
     .unwrap();
 
-    assert_eq!(interactions.interactions.len(), 1);
+    assert_eq!(interactions.interactions.len(), 2);
     assert_eq!(interactions.interactions[0].workstream_id, "wrk-claims");
+    assert_eq!(interactions.interactions[1].source_code, None);
     assert_eq!(
         interactions
             .find_interaction_by_source_code(" pat-review ")
