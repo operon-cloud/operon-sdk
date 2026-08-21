@@ -124,7 +124,7 @@ lifetime expires. The complete PAT submission recipe appears below.
 Assume `client` is initialized unless a recipe explicitly uses standalone PAT
 helpers.
 
-### 1. Refresh catalogs and resolve source codes
+### Refresh catalogs and resolve source codes
 
 Use fresh Workstream and interaction data when configuration can change.
 
@@ -151,7 +151,7 @@ an ID copied from another Workstream. The current Client API returns a complete
 interaction catalog with `hasMore` false at fetch time; administrators can
 change or clear mappings, so refresh and fail instead of using a stale fallback.
 
-### 2. Submit with known IDs
+### Submit with known IDs
 
 Use direct IDs when your integration is already configured with authoritative IDs.
 
@@ -174,7 +174,7 @@ Direct ID submission is authoritative and supported. It avoids a lookup, but
 the caller remains responsible for keeping those IDs aligned with the intended
 Workstream configuration.
 
-### 3. Fetch and filter movement interactions
+### Fetch and filter movement interactions
 
 Use the interaction catalog to select only movement-type interactions.
 
@@ -191,7 +191,7 @@ const movements = catalog.interactions.filter(
 Workstream. Filtering is a client-side selection step and does not establish
 membership or submission eligibility.
 
-### 4. Fetch Workstream participants
+### Fetch Workstream participants
 
 Use the participant catalog when you need to inspect configured participant IDs and DIDs.
 
@@ -206,7 +206,7 @@ Each returned item exposes its `id` and `did` for inspection. Do not infer a
 DID from an interaction unless the API has supplied it or you resolve its
 `targetParticipantId` against this catalog.
 
-### 5. Generate and validate signatures
+### Generate and validate signatures
 
 Use signature headers to authenticate an exact logical payload without submitting a transaction.
 
@@ -219,11 +219,11 @@ console.log(validation.status);
 ```
 
 Validation first checks the local SHA-256 payload hash against the supplied
-headers, then calls the Operon verification endpoint. The bytes must remain
-identical—changing whitespace or serialization changes the hash—and this
-recipe does not submit anything.
+headers, then sends the raw payload bytes to the Operon verification endpoint.
+The bytes must remain identical—changing whitespace or serialization changes
+the hash—and this recipe does not submit anything.
 
-### 6. Validate a session and configure heartbeat
+### Validate a session and configure heartbeat
 
 Use PAT session validation independently from client heartbeat configuration.
 
@@ -257,7 +257,7 @@ try {
 `sessionHeartbeatIntervalMs` makes an initialized client maintain its session.
 Always close the heartbeat client to stop its timer.
 
-### 7. Submit using PAT helpers
+### Submit using PAT helpers
 
 Use this standalone flow when a PAT, rather than `OperonClient`, authenticates the full submission.
 
@@ -330,8 +330,9 @@ and stop if the catalog is incomplete or no DID is available.
 ## Lookup and submission behavior
 
 Source-code helpers trim values, compare case-insensitively, and return the
-first match; blank or unknown source codes return `undefined`. They do not
-filter active, inactive, archived, missing, or future statuses. The current
+first match; blank or unknown source codes return `undefined`. Lookup
+does not filter by status: active, inactive, archived, missing, and future
+status values remain discoverable. The current
 Client API fetch returns a complete interaction catalog with `hasMore` false at
 that time. Source codes are configuration only: they are never serialized into
 a transaction, and only resolved IDs are submitted.
@@ -340,8 +341,9 @@ The server remains authoritative for membership, ownership, and eligibility
 validation. Administrators may change or clear source-code mappings, so refresh
 catalogs and fail rather than falling back to stale IDs; direct IDs remain
 supported when they are authoritative. The SDK hashes a payload locally and
-sends only its hash on the transaction wire. `activeTimeSeconds` must be
-non-negative.
+sends only its hash on the transaction wire. Signature validation separately
+sends the raw payload bytes to the Operon verification endpoint after the local
+hash check. `activeTimeSeconds` must be non-negative.
 
 ## API summary
 

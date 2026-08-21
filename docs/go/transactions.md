@@ -104,8 +104,8 @@ fmt.Println(transaction.ID)
 Source codes are discovery metadata, not transaction fields: submit only the
 resolved IDs. Direct state and interaction IDs remain a clearly supported
 alternative when they are application-owned. A successful source-code lookup
-does not override server authority; membership or eligibility can still reject a
-submission.
+does not override server authority; membership, ownership, or eligibility can
+still reject a submission.
 
 The SDK computes SHA-256 over `Payload` locally and sends only `payloadHash` on
 the wire. Raw payload bytes remain in the caller process. `ActiveTimeSeconds`

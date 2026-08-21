@@ -42,7 +42,7 @@ Only the resolved IDs are serialized into the transaction. Source codes are
 discovery metadata, never transaction fields. Lookup trims whitespace, is
 case-insensitive, returns the first catalog match, and does not filter by
 status. A successful lookup can still be rejected by Client API for Workstream
-membership or submission eligibility.
+membership, ownership, or submission eligibility.
 
 If an administrator changes a mapping, refresh the catalog and fail clearly
 when the code is no longer present; there is no implicit stale-ID fallback.

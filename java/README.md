@@ -366,8 +366,9 @@ not expose `targetDid`, so never invent one.
 
 `findStateBySourceCode` and `findInteractionBySourceCode` trim the requested and
 catalog values, compare case-insensitively, and return the first match. Blank or
-unknown codes return `Optional.empty()`. Lookup is status-agnostic: it does not
-filter active, inactive, archived, missing, or future status values.
+unknown codes return `Optional.empty()`. Lookup does not filter by status:
+active, inactive, archived, missing, and future status values remain
+discoverable.
 
 Under the current Client API contract, `getWorkstreamInteractions` and
 `PatHelpers.fetchWorkstreamInteractions` return the complete interaction

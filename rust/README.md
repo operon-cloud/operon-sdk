@@ -338,8 +338,9 @@ the locally computed, unpadded base64url SHA-256 payload hash.
 
 `find_state_by_source_code` and `find_interaction_by_source_code` trim the input
 and configured catalog values, compare case-insensitively, and return the first
-match. They do not filter active, inactive, archived, missing, or future status
-values. Blank or unknown source codes return `None`.
+match. Lookup does not filter by status: active, inactive, archived, missing,
+and future status values remain discoverable. Blank or unknown source codes
+return `None`.
 
 The interaction fetch returns the complete catalog at fetch time. `sourceCode`
 is discovery metadata and is never a `TransactionRequest` or transaction JSON

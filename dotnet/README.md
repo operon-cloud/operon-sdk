@@ -193,8 +193,8 @@ foreach (var movement in movements)
 ```
 
 `movements` contains every movement-type interaction in the fetched catalog.
-Filtering is local inspection and does not establish server-side submission
-eligibility.
+Filtering is local inspection and does not establish server-side membership or
+submission eligibility.
 
 ### Fetch Workstream participants
 
@@ -350,8 +350,9 @@ the recipe never invents `TargetDid`.
 
 `FindStateBySourceCode` and `FindInteractionBySourceCode` trim the input and
 catalog values, compare case-insensitively, and return the first match. Blank or
-unknown source codes return `null`. Lookup is status-agnostic: it does not filter
-active, inactive, archived, missing, future, or absent status values. Under the
+unknown source codes return `null`. Lookup does not filter by status: active,
+inactive, archived, missing, future, and absent status values remain
+discoverable. Under the
 current Client API contract, `GetWorkstreamInteractionsAsync` and
 `FetchWorkstreamInteractionsAsync` return the complete interaction catalog at
 fetch time with `HasMore` false.

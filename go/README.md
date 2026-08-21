@@ -202,6 +202,8 @@ for _, interaction := range interactions.Interactions {
 
 This identifies each configured movement interaction by ID and name. The catalog
 can contain more than one movement interaction, so do not assume a single match.
+Filtering is a client-side selection step and does not establish membership or
+submission eligibility.
 
 ### Fetch Workstream participants
 
@@ -239,9 +241,9 @@ if err != nil {
 fmt.Println(validation.Status)
 ```
 
-The SDK hashes the payload locally before validation and then calls the Operon
-verification endpoint; neither method submits a transaction. The empty algorithm
-argument selects the client's configured signing algorithm.
+The SDK hashes the payload locally before validation, then sends the raw payload
+bytes to the Operon verification endpoint; neither method submits a transaction.
+The empty algorithm argument selects the client's configured signing algorithm.
 
 ### Validate a session and configure heartbeat
 
@@ -351,8 +353,8 @@ instead of inventing one.
 `FindStateBySourceCode` and `FindInteractionBySourceCode` trim the input and
 configured model (catalog) values, compare case-insensitively, and return the
 first catalog match.
-Blank or unknown codes return `nil`. Neither helper filters active, inactive,
-archived, missing, or future status values.
+Blank or unknown codes return `nil`. Lookup does not filter by status: active,
+inactive, archived, missing, and future status values remain discoverable.
 
 Under the current Client API contract, `GetWorkstreamInteractions` and
 `FetchWorkstreamInteractions` return the complete interaction catalog at fetch
@@ -360,12 +362,14 @@ time with `HasMore` set to `false`.
 
 Source codes are discovery metadata and are not serialized in transaction JSON:
 only resolved IDs are submitted. A successful lookup can still fail server-side
-membership or eligibility checks. Administrators can change or clear mappings,
-so refresh and fail clearly instead of using a stale fallback. Direct IDs remain
-valid when they are application-owned.
+membership, ownership, or eligibility checks. Administrators can change or
+clear mappings, so refresh and fail clearly instead of using a stale fallback.
+Direct IDs remain valid when they are application-owned.
 
-The SDK hashes the payload locally and sends only `payloadHash`; raw payload
-bytes remain in the caller process. `ActiveTimeSeconds` is nonnegative.
+For transaction submission, the SDK hashes the payload locally and sends only
+`payloadHash`; raw payload bytes remain in the caller process. Signature
+validation separately sends the raw payload bytes to the Operon verification
+endpoint after its local hash check. `ActiveTimeSeconds` is nonnegative.
 
 ## API summary
 
@@ -382,6 +386,8 @@ bytes remain in the caller process. `ActiveTimeSeconds` is nonnegative.
   options.
 
 ## Development and packaging
+
+Run these commands from the `go/` directory:
 
 ```bash
 go test ./...

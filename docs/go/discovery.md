@@ -1,6 +1,6 @@
 # Workstream Discovery Helpers (Preview)
 
-> **Prerequisite:** Complete the [Quick Start](../../go/README.md#quick-start) to configure the Go SDK client.
+> **Prerequisite:** Complete the [quickstart](../../go/README.md#complete-quickstart) to configure the Go SDK client.
 
 Many Operon workloads, including sandbox-api, need to understand which interactions and participants are available to the authenticated workstream. The Go SDK now exposes convenience helpers that wrap the client API so your service does not have to craft raw HTTP requests.
 

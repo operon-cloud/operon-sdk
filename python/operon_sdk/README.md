@@ -205,9 +205,10 @@ print(validation.status)
 ```
 
 Validation first compares the supplied payload hash with a locally computed
-SHA-256 hash, then calls the Operon signature-verification endpoint. The bytes
-must remain identical because whitespace or serialization changes the hash;
-neither operation submits a transaction.
+SHA-256 hash, then sends the raw payload bytes to the Operon
+signature-verification endpoint. The bytes must remain identical because
+whitespace or serialization changes the hash; neither operation submits a
+transaction.
 
 ### Validate a session and configure heartbeat
 
@@ -327,8 +328,9 @@ computed, unpadded base64url SHA-256 payload hash.
 
 `find_state_by_source_code` and `find_interaction_by_source_code` trim the input
 and configured catalog values, compare case-insensitively, and return the first
-match. They do not filter active, inactive, archived, missing, or future status
-values. Blank or unknown source codes return `None`.
+match. Lookup does not filter by status: active, inactive, archived, missing,
+and future status values remain discoverable. Blank or unknown source codes
+return `None`.
 
 The client interaction catalog is complete at fetch time. `sourceCode` is
 discovery metadata and must never be serialized in a transaction request; only
@@ -341,7 +343,9 @@ changes and fail clearly instead of silently using a stale ID. Direct-ID
 submission remains supported for application-owned authoritative IDs.
 
 Payload bytes are hashed locally with SHA-256, and only `payloadHash` is sent on
-the transaction wire. `active_time_seconds` must be non-negative.
+the transaction wire. Signature validation separately sends the raw payload
+bytes to the Operon verification endpoint after the local hash check.
+`active_time_seconds` must be non-negative.
 
 ## API summary
 
