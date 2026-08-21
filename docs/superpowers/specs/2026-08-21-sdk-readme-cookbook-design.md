@@ -282,9 +282,9 @@ server is expected to return.
 
 Generate signature headers over the exact UTF-8 bytes of the canonical payload,
 then validate those headers using the SDK's corresponding public validation
-operation. The outcome is local confirmation that the generated signature and
-payload match; the recipe must not imply that local validation submits a
-transaction.
+operation. The SDK checks the payload hash locally before calling Operon's
+signature-verification endpoint. The recipe must not imply that signature
+validation submits a transaction.
 
 ### UC-06: Validate a session and configure heartbeat
 
