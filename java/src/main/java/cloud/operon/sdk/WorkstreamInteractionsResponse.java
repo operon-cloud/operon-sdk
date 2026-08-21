@@ -15,7 +15,7 @@ public record WorkstreamInteractionsResponse(
     boolean hasMore
 ) {
     public WorkstreamInteractionsResponse {
-        interactions = interactions == null ? List.of() : List.copyOf(interactions);
+        interactions = interactions == null ? List.of() : interactions;
     }
 
     public Optional<WorkstreamInteraction> findInteractionBySourceCode(String sourceCode) {

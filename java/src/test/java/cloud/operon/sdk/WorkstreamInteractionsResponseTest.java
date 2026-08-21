@@ -9,7 +9,6 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorkstreamInteractionsResponseTest {
@@ -60,20 +59,42 @@ class WorkstreamInteractionsResponseTest {
     }
 
     @Test
-    void normalizesCollectionsToImmutableEmptyListsWithoutMutatingSuppliedList() {
-        WorkstreamInteraction interaction = oldInteraction("interaction-1");
-        List<WorkstreamInteraction> supplied = new ArrayList<>(List.of(interaction));
+    void preservesSuppliedListIdentityAndMutability() {
+        WorkstreamInteraction first = oldInteraction("interaction-1");
+        WorkstreamInteraction second = oldInteraction("interaction-2");
+        List<WorkstreamInteraction> supplied = new ArrayList<>(List.of(first));
         WorkstreamInteractionsResponse response = new WorkstreamInteractionsResponse(supplied, 1, 1, 1000, false);
-        supplied.clear();
 
-        assertEquals(List.of(interaction), response.interactions());
-        assertThrows(UnsupportedOperationException.class, () -> response.interactions().clear());
+        assertSame(supplied, response.interactions());
+
+        supplied.add(second);
+        assertEquals(List.of(first, second), response.interactions());
+
+        response.interactions().clear();
+        assertTrue(supplied.isEmpty());
+    }
+
+    @Test
+    void normalizesOnlyNullInteractionListsToEmptyLists() {
         WorkstreamInteractionsResponse nullInteractions = new WorkstreamInteractionsResponse(null, 0, 1, 1000, false);
+
         assertEquals(List.of(), nullInteractions.interactions());
         assertTrue(nullInteractions.findInteractionBySourceCode("review").isEmpty());
         assertTrue(new WorkstreamInteractionsResponse(List.of(), 0, 1, 1000, false)
             .findInteractionBySourceCode("review")
             .isEmpty());
+    }
+
+    @Test
+    void lookupSkipsNullInteractionEntries() {
+        WorkstreamInteraction matching = interactionWithSourceCode("interaction-1", "REVIEW");
+        List<WorkstreamInteraction> supplied = new ArrayList<>();
+        supplied.add(null);
+        supplied.add(matching);
+        WorkstreamInteractionsResponse response = new WorkstreamInteractionsResponse(supplied, 2, 1, 1000, false);
+
+        assertSame(matching, response.findInteractionBySourceCode(" review ").orElseThrow());
+        assertSame(supplied, response.interactions());
     }
 
     @Test
@@ -86,6 +107,14 @@ class WorkstreamInteractionsResponseTest {
     private static WorkstreamInteraction oldInteraction(String id) {
         return new WorkstreamInteraction(
             id, "workstream-1", "Support", "Review", null, "active",
+            "source-participant", "target-participant", List.of(), null, null, List.of(),
+            null, null, null, List.of(), null, null, null
+        );
+    }
+
+    private static WorkstreamInteraction interactionWithSourceCode(String id, String sourceCode) {
+        return new WorkstreamInteraction(
+            id, "workstream-1", "Support", "Review", null, "active", sourceCode,
             "source-participant", "target-participant", List.of(), null, null, List.of(),
             null, null, null, List.of(), null, null, null
         );

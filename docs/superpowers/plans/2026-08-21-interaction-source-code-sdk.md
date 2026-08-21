@@ -633,6 +633,7 @@ package cloud.operon.sdk;
 import cloud.operon.sdk.internal.Json;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -703,11 +704,31 @@ class WorkstreamInteractionsResponseTest {
         assertEquals("id", interaction.id());
         assertNull(interaction.sourceCode());
     }
+
+    @Test
+    void preservesSuppliedListCompatibilityAndSkipsNullEntriesDuringLookup() {
+        var match = new WorkstreamInteraction(
+            "match", "wstr-1", null, null, null, null, "REVIEW", null, null,
+            List.of(), null, null, List.of(), null, null, null,
+            List.of(), null, null, null
+        );
+        var supplied = new ArrayList<WorkstreamInteraction>();
+        supplied.add(null);
+        var response = new WorkstreamInteractionsResponse(supplied, 0, 0, 0, false);
+
+        assertSame(supplied, response.interactions());
+        supplied.add(match);
+        assertSame(match, response.findInteractionBySourceCode(" review ").orElseThrow());
+        response.interactions().clear();
+        assertTrue(supplied.isEmpty());
+    }
 }
 ```
 
 The 19-argument construction is a compile-time regression test for existing
-Java callers.
+Java callers. The mutable-list assertions preserve the response record's
+pre-1.5 identity and mutability semantics, while the null entry verifies that
+the new lookup helper remains null-safe without requiring a defensive copy.
 
 - [ ] **Step 2: Extend Java client, PAT, and transaction-wire tests**
 
@@ -818,7 +839,7 @@ Add inside the record:
 
 ```java
 public WorkstreamInteractionsResponse {
-    interactions = interactions == null ? List.of() : List.copyOf(interactions);
+    interactions = interactions == null ? List.of() : interactions;
 }
 
 public Optional<WorkstreamInteraction> findInteractionBySourceCode(String sourceCode) {
@@ -836,6 +857,10 @@ private static String normalized(String value) {
 }
 ```
 
+Only a null interaction list is normalized. A non-null caller list is retained
+by reference so existing identity, mutability, and null-element behavior remain
+unchanged from releases before 1.5.0.
+
 - [ ] **Step 6: Verify the Java slice**
 
 Run:
@@ -848,6 +873,8 @@ mvn package -DskipTests
 ```
 
 Expected: focused and full tests pass and the JAR builds.
+The focused response tests must also prove that caller-side and response-side
+list mutations remain visible and that lookup skips null list entries.
 
 - [ ] **Step 7: Commit the Java slice**
 
