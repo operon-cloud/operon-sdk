@@ -1,6 +1,6 @@
 {
   "name": "@operoncloud/operon-sdk",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "description": "Official Operon SDK for Node.js and TypeScript applications.",
   "license": "Apache-2.0",
   "type": "module",

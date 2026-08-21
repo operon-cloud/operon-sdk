@@ -1,6 +1,6 @@
 [package]
 name = "operon-sdk"
-version = "1.4.2"
+version = "1.5.0"
 edition = "2021"
 license = "Apache-2.0"
 authors = ["Operon Cloud <support@operon.cloud>"]

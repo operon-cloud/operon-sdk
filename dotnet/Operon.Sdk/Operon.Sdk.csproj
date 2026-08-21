@@ -6,7 +6,7 @@
     <LangVersion>12.0</LangVersion>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <WarningsAsErrors>CS8600;CS8602;CS8618</WarningsAsErrors>
-    <Version>1.4.2</Version>
+    <Version>1.5.0</Version>
     <PackageId>Operon.Sdk</PackageId>
     <Authors>Operon Cloud</Authors>
     <Description>Official Operon SDK for .NET applications</Description>
