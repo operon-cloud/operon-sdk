@@ -104,7 +104,7 @@ cache and refresh policy. For one `submitTransaction` operation, the client
 selects one operation token and reuses it for managed signing and transaction
 creation.
 
-### Personal access token PAT
+### Personal access token (PAT)
 
 Use a PAT for standalone Client API helpers or scripts that do not construct an
 `OperonClient`.
@@ -336,11 +336,12 @@ Client API fetch returns a complete interaction catalog with `hasMore` false at
 that time. Source codes are configuration only: they are never serialized into
 a transaction, and only resolved IDs are submitted.
 
-The server remains authoritative for membership and eligibility. Administrators
-may change or clear source-code mappings, so refresh catalogs and fail rather
-than falling back to stale IDs; direct IDs remain supported when they are
-authoritative. The SDK hashes a payload locally and sends only its hash on the
-transaction wire. `activeTimeSeconds` must be non-negative.
+The server remains authoritative for membership, ownership, and eligibility
+validation. Administrators may change or clear source-code mappings, so refresh
+catalogs and fail rather than falling back to stale IDs; direct IDs remain
+supported when they are authoritative. The SDK hashes a payload locally and
+sends only its hash on the transaction wire. `activeTimeSeconds` must be
+non-negative.
 
 ## API summary
 
