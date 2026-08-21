@@ -123,8 +123,9 @@ var workstream = await PatHelpers.FetchWorkstreamAsync(
 
 The caller owns PAT storage, lifetime, and refresh. Treat the PAT as a secret;
 this helper shape does not imply that a long-lived PAT is the only or preferred
-production authentication mode. See [Submit using PAT helpers](#submit-using-pat-helpers)
-for the full fetch, resolve, sign, and submit flow.
+production authentication mode. See [the standalone PAT submission
+recipe](#submit-using-pat-helpers) for the full fetch, resolve, sign, and submit
+flow.
 
 ## Cookbook
 
@@ -362,9 +363,10 @@ administrator can remove or replace a mapping, so refresh catalogs and fail
 clearly instead of using a stale implicit fallback. Direct IDs remain supported
 when they are authoritative.
 
-The SDK hashes payload bytes locally and sends only `payloadHash` on the
-transaction wire. Raw payload bytes stay in the caller process, and
-`ActiveTimeSeconds` must be non-negative.
+For transaction submission, the SDK hashes payload bytes locally and sends only
+`payloadHash` on the transaction wire. Signature validation is different: it
+first compares the payload hash locally, then sends the raw payload bytes to
+Operon's verification endpoint. `ActiveTimeSeconds` must be non-negative.
 
 ## API summary
 
