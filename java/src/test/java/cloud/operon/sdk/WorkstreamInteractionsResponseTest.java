@@ -21,7 +21,7 @@ class WorkstreamInteractionsResponseTest {
               "interactions":[
                 {"id":"missing"},
                 {"id":"active-first","status":"active","sourceCode":"  REVIEW  "},
-                {"id":"inactive-duplicate","status":"inactive","sourceCode":"review"},
+                {"id":"inactive-distinct","status":"inactive","sourceCode":"INACTIVE-REVIEW"},
                 {"id":"archived-duplicate","status":"archived","sourceCode":" REVIEW "},
                 {"id":"archived-distinct","status":"archived","sourceCode":"ARCHIVE"},
                 {"id":"status-missing","sourceCode":"MISSING-STATUS"},
@@ -39,13 +39,16 @@ class WorkstreamInteractionsResponseTest {
         assertNull(response.interactions().get(0).sourceCode());
         assertEquals("  REVIEW  ", response.interactions().get(1).sourceCode());
         assertEquals("inactive", response.interactions().get(2).status());
+        assertEquals("INACTIVE-REVIEW", response.interactions().get(2).sourceCode());
         assertEquals("archived", response.interactions().get(3).status());
         assertEquals("ARCHIVE", response.interactions().get(4).sourceCode());
         assertNull(response.interactions().get(5).status());
         assertEquals("future", response.interactions().get(6).status());
         assertEquals("", response.interactions().get(7).sourceCode());
         assertEquals("   ", response.interactions().get(8).sourceCode());
+        List<WorkstreamInteraction> interactionsBeforeLookup = List.copyOf(response.interactions());
         assertSame(response.interactions().get(1), response.findInteractionBySourceCode(" review ").orElseThrow());
+        assertSame(response.interactions().get(2), response.findInteractionBySourceCode(" inactive-review ").orElseThrow());
         assertSame(response.interactions().get(4), response.findInteractionBySourceCode("archive").orElseThrow());
         assertSame(response.interactions().get(5), response.findInteractionBySourceCode("missing-status").orElseThrow());
         assertSame(response.interactions().get(6), response.findInteractionBySourceCode("future").orElseThrow());
@@ -53,6 +56,7 @@ class WorkstreamInteractionsResponseTest {
         assertTrue(response.findInteractionBySourceCode(" ").isEmpty());
         assertTrue(response.findInteractionBySourceCode("").isEmpty());
         assertTrue(response.findInteractionBySourceCode("unknown").isEmpty());
+        assertEquals(interactionsBeforeLookup, response.interactions());
     }
 
     @Test
@@ -64,7 +68,12 @@ class WorkstreamInteractionsResponseTest {
 
         assertEquals(List.of(interaction), response.interactions());
         assertThrows(UnsupportedOperationException.class, () -> response.interactions().clear());
-        assertEquals(List.of(), new WorkstreamInteractionsResponse(null, 0, 1, 1000, false).interactions());
+        WorkstreamInteractionsResponse nullInteractions = new WorkstreamInteractionsResponse(null, 0, 1, 1000, false);
+        assertEquals(List.of(), nullInteractions.interactions());
+        assertTrue(nullInteractions.findInteractionBySourceCode("review").isEmpty());
+        assertTrue(new WorkstreamInteractionsResponse(List.of(), 0, 1, 1000, false)
+            .findInteractionBySourceCode("review")
+            .isEmpty());
     }
 
     @Test

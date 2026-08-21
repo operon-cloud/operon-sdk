@@ -286,6 +286,7 @@ class OperonClientTest {
         assertEquals(expectedHash, submission.path("payloadHash").asText());
         assertTrue(!submission.has("payloadData"));
         assertTrue(!submission.has("sourceCode"));
+        assertTrue(!submission.has("interactionSourceCode"));
         assertTrue(!submission.has("sourceResourceType"));
         assertTrue(!submission.has("sourceResourceId"));
         assertEquals(0, submission.path("activeTimeSeconds").asInt());
