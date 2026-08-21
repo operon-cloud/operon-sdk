@@ -1,0 +1,84 @@
+package cloud.operon.sdk;
+
+import cloud.operon.sdk.internal.Json;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class WorkstreamInteractionsResponseTest {
+
+    @Test
+    void decodesSourceCodesAndFindsFirstNormalizedMatchAcrossAllStatuses() throws Exception {
+        WorkstreamInteractionsResponse response = Json.mapper().readValue("""
+            {
+              "interactions":[
+                {"id":"missing"},
+                {"id":"active-first","status":"active","sourceCode":"  REVIEW  "},
+                {"id":"inactive-duplicate","status":"inactive","sourceCode":"review"},
+                {"id":"archived-duplicate","status":"archived","sourceCode":" REVIEW "},
+                {"id":"archived-distinct","status":"archived","sourceCode":"ARCHIVE"},
+                {"id":"status-missing","sourceCode":"MISSING-STATUS"},
+                {"id":"future-status","status":"future","sourceCode":"FUTURE"},
+                {"id":"empty","status":"active","sourceCode":""},
+                {"id":"whitespace","status":"active","sourceCode":"   "}
+              ],
+              "totalCount":9,
+              "page":1,
+              "pageSize":1000,
+              "hasMore":false
+            }
+            """, WorkstreamInteractionsResponse.class);
+
+        assertNull(response.interactions().get(0).sourceCode());
+        assertEquals("  REVIEW  ", response.interactions().get(1).sourceCode());
+        assertEquals("inactive", response.interactions().get(2).status());
+        assertEquals("archived", response.interactions().get(3).status());
+        assertEquals("ARCHIVE", response.interactions().get(4).sourceCode());
+        assertNull(response.interactions().get(5).status());
+        assertEquals("future", response.interactions().get(6).status());
+        assertEquals("", response.interactions().get(7).sourceCode());
+        assertEquals("   ", response.interactions().get(8).sourceCode());
+        assertSame(response.interactions().get(1), response.findInteractionBySourceCode(" review ").orElseThrow());
+        assertSame(response.interactions().get(4), response.findInteractionBySourceCode("archive").orElseThrow());
+        assertSame(response.interactions().get(5), response.findInteractionBySourceCode("missing-status").orElseThrow());
+        assertSame(response.interactions().get(6), response.findInteractionBySourceCode("future").orElseThrow());
+        assertTrue(response.findInteractionBySourceCode(null).isEmpty());
+        assertTrue(response.findInteractionBySourceCode(" ").isEmpty());
+        assertTrue(response.findInteractionBySourceCode("").isEmpty());
+        assertTrue(response.findInteractionBySourceCode("unknown").isEmpty());
+    }
+
+    @Test
+    void normalizesCollectionsToImmutableEmptyListsWithoutMutatingSuppliedList() {
+        WorkstreamInteraction interaction = oldInteraction("interaction-1");
+        List<WorkstreamInteraction> supplied = new ArrayList<>(List.of(interaction));
+        WorkstreamInteractionsResponse response = new WorkstreamInteractionsResponse(supplied, 1, 1, 1000, false);
+        supplied.clear();
+
+        assertEquals(List.of(interaction), response.interactions());
+        assertThrows(UnsupportedOperationException.class, () -> response.interactions().clear());
+        assertEquals(List.of(), new WorkstreamInteractionsResponse(null, 0, 1, 1000, false).interactions());
+    }
+
+    @Test
+    void preservesThePreV150InteractionConstructorWithNullSourceCode() {
+        WorkstreamInteraction interaction = oldInteraction("interaction-1");
+
+        assertNull(interaction.sourceCode());
+    }
+
+    private static WorkstreamInteraction oldInteraction(String id) {
+        return new WorkstreamInteraction(
+            id, "workstream-1", "Support", "Review", null, "active",
+            "source-participant", "target-participant", List.of(), null, null, List.of(),
+            null, null, null, List.of(), null, null, null
+        );
+    }
+}

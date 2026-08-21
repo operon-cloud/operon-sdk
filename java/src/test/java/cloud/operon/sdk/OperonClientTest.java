@@ -156,6 +156,7 @@ class OperonClientTest {
         assertEquals("corr-123", submission.path("correlationId").asText());
         assertEquals("wstr-1", submission.path("workstreamId").asText());
         assertEquals("intr-1", submission.path("interactionId").asText());
+        assertTrue(!submission.has("interactionSourceCode"));
         assertEquals("did:test:source", submission.path("sourceDid").asText());
         assertEquals("did:test:target", submission.path("targetDid").asText());
         assertEquals("base64sig", submission.path("signature").path("value").asText());
@@ -586,6 +587,8 @@ class OperonClientTest {
 
         WorkstreamInteractionsResponse interactions = client.getWorkstreamInteractions();
         assertEquals(1, interactions.interactions().size());
+        assertEquals("CLIENT-REVIEW", interactions.interactions().get(0).sourceCode());
+        assertEquals("wint-1", interactions.findInteractionBySourceCode(" client-review ").orElseThrow().id());
 
         WorkstreamParticipantsResponse participants = client.getWorkstreamParticipants();
         assertEquals(1, participants.participants().size());
@@ -723,7 +726,7 @@ class OperonClientTest {
     private static class WorkstreamInteractionsHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            String response = "{\"interactions\":[{\"id\":\"wint-1\",\"workstreamId\":\"wstr-1\"}],\"totalCount\":1,\"page\":1,\"pageSize\":1000,\"hasMore\":false}";
+            String response = "{\"interactions\":[{\"id\":\"wint-1\",\"workstreamId\":\"wstr-1\",\"sourceCode\":\"CLIENT-REVIEW\"}],\"totalCount\":1,\"page\":1,\"pageSize\":1000,\"hasMore\":false}";
             respond(exchange, 200, response);
         }
     }

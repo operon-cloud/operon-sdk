@@ -40,7 +40,7 @@ class PatHelpersTest {
         server.createContext("/client-api/v1/workstreams/wstr-1", exchange ->
             respond(exchange, 200, workstreamResponse()));
         server.createContext("/client-api/v1/workstreams/wstr-1/interactions", exchange ->
-            respond(exchange, 200, "{\"interactions\":[{\"id\":\"wint-1\",\"workstreamId\":\"wstr-1\"}],\"totalCount\":1,\"page\":1,\"pageSize\":1000,\"hasMore\":false}"));
+            respond(exchange, 200, "{\"interactions\":[{\"id\":\"wint-1\",\"workstreamId\":\"wstr-1\",\"sourceCode\":\"PAT-REVIEW\"}],\"totalCount\":1,\"page\":1,\"pageSize\":1000,\"hasMore\":false}"));
         server.createContext("/client-api/v1/dids/did%3Atest%3Asource/signature/verify", exchange ->
             respond(exchange, 200, "{\"status\":\"VALID\",\"message\":\"ok\",\"did\":\"did:test:source\",\"payloadHash\":\"hash\",\"algorithm\":\"EdDSA\",\"keyId\":\"did:test:source#keys-1\"}"));
         server.start();
@@ -103,6 +103,7 @@ class PatHelpersTest {
         assertTrue(payload.hasNonNull("payloadHash"));
         assertTrue(!payload.has("payloadData"));
         assertTrue(!payload.has("sourceCode"));
+        assertTrue(!payload.has("interactionSourceCode"));
         assertTrue(!payload.has("sourceResourceType"));
         assertTrue(!payload.has("sourceResourceId"));
         assertTrue(!payload.has("label"));
@@ -161,6 +162,8 @@ class PatHelpersTest {
 
         assertEquals(1, response.interactions().size());
         assertEquals("wint-1", response.interactions().get(0).id());
+        assertEquals("PAT-REVIEW", response.interactions().get(0).sourceCode());
+        assertEquals("wint-1", response.findInteractionBySourceCode(" pat-review ").orElseThrow().id());
     }
 
     @Test
@@ -244,6 +247,8 @@ class PatHelpersTest {
         assertEquals(0, submission.path("activeTimeSeconds").asInt());
         assertTrue(submission.path("signature").hasNonNull("value"));
         for (String field : List.of(
+            "sourceCode",
+            "interactionSourceCode",
             "roiClassification",
             "roiCost",
             "roiTime",
