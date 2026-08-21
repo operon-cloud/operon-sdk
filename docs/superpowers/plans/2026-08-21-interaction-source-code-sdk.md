@@ -848,6 +848,7 @@ public Optional<WorkstreamInteraction> findInteractionBySourceCode(String source
         return Optional.empty();
     }
     return interactions.stream()
+        .filter(interaction -> interaction != null)
         .filter(interaction -> normalized(interaction.sourceCode()).equals(needle))
         .findFirst();
 }
