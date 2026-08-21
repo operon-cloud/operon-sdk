@@ -6,7 +6,7 @@ and session APIs. Requires Node.js 20 or newer.
 ## Installation
 
 ```bash
-npm install @operoncloud/operon-sdk@1.4.2
+npm install @operoncloud/operon-sdk@1.5.0
 ```
 
 ## Client Credentials
@@ -63,6 +63,7 @@ transaction creation.
 ```ts
 import {
   INTERACTION_TYPE_MOVEMENT,
+  findWorkstreamInteractionBySourceCode,
   findWorkstreamStateBySourceCode
 } from '@operoncloud/operon-sdk';
 
@@ -70,24 +71,43 @@ const workstream = await client.getWorkstream();
 const state = findWorkstreamStateBySourceCode(workstream, 'READY_FOR_REVIEW');
 if (!state) throw new Error('state mapping not configured');
 
+const catalog = await client.getWorkstreamInteractions();
+const interaction = findWorkstreamInteractionBySourceCode(
+  catalog,
+  'CLAIM_REVIEWED'
+);
+if (!interaction) throw new Error('interaction mapping not configured');
+
 const transaction = await client.submitTransaction({
   correlationId: 'case-123',
-  interactionId: 'int-review',
+  interactionId: interaction.id,
   stateId: state.id,
   stateLabel: state.name,
   activeTimeSeconds: 37,
   payload: { caseId: 'case-123' }
 });
 
-const catalog = await client.getWorkstreamInteractions();
 const movements = catalog.interactions.filter(
-  (interaction) => interaction.type === INTERACTION_TYPE_MOVEMENT
+  (catalogInteraction) => catalogInteraction.type === INTERACTION_TYPE_MOVEMENT
 );
 ```
 
-`sourceCode` belongs to the Workstream catalog; submit the resolved `stateId`,
-not the source code. Active time must be non-negative. Payload values are hashed
-locally with SHA-256, and only `payloadHash` is sent over the transaction wire.
+`WorkstreamInteraction.sourceCode` exposes interaction configuration; resolve
+it with the package-root `findWorkstreamInteractionBySourceCode` helper. State
+`sourceCode` resolves to `stateId`; interaction `sourceCode` resolves to
+`interactionId`. Neither source code belongs in transaction JSON. Active time
+must be non-negative. Payload values are hashed locally with SHA-256, and only
+`payloadHash` is sent over the transaction wire. Successful helper lookup can
+still be rejected by Client API for status or membership reasons.
+
+The helper searches the complete interaction catalog returned by the fetch at
+that point in time, without filtering by status. Cloned Workstreams preserve
+configured source codes but receive new interaction IDs.
+
+Direct interaction-ID integration remains supported. The lookup does not
+cache IDs; callers choose when to fetch or refresh the catalog. Interaction
+source codes are intended to be stable integration configuration, but an
+administrator changing or clearing one can break code-based resolution.
 
 ## Additional APIs
 

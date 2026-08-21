@@ -5,16 +5,16 @@ Workstream configuration, and using Operon signature and session APIs.
 
 ## SDKs
 
-All SDKs implement the coordinated `1.4.2` contract.
+All SDKs implement the coordinated `1.5.0` contract.
 
 | Language | Package | Install |
 | --- | --- | --- |
-| Go | `github.com/operon-cloud/operon-sdk/go` | `go get github.com/operon-cloud/operon-sdk/go@v1.4.2` |
-| Node.js | `@operoncloud/operon-sdk` | `npm install @operoncloud/operon-sdk@1.4.2` |
-| Python | `operon-sdk` | `pip install operon-sdk==1.4.2` |
-| Java | `cloud.operon:operon-sdk` | Maven/Gradle version `1.4.2` |
-| .NET | `Operon.Sdk` | `dotnet add package Operon.Sdk --version 1.4.2` |
-| Rust | `operon-sdk` | Cargo version `1.4.2` |
+| Go | `github.com/operon-cloud/operon-sdk/go` | `go get github.com/operon-cloud/operon-sdk/go@v1.5.0` |
+| Node.js | `@operoncloud/operon-sdk` | `npm install @operoncloud/operon-sdk@1.5.0` |
+| Python | `operon-sdk` | `pip install operon-sdk==1.5.0` |
+| Java | `cloud.operon:operon-sdk` | Maven/Gradle version `1.5.0` |
+| .NET | `Operon.Sdk` | `dotnet add package Operon.Sdk --version 1.5.0` |
+| Rust | `operon-sdk` | Cargo version `1.5.0` |
 
 Language guides:
 
@@ -43,6 +43,23 @@ Workstream models expose state catalog fields and helpers for ID, name,
 Workstream configuration and is not a transaction field. Transaction models also
 support non-negative active time, and interaction catalogs expose the `movement`
 type constant.
+
+| SDK | Interaction model enhancement | Response lookup |
+| --- | --- | --- |
+| Go | `WorkstreamInteraction.SourceCode` | `FindInteractionBySourceCode` |
+| Node.js | `WorkstreamInteraction.sourceCode` | `findWorkstreamInteractionBySourceCode` |
+| Python | `WorkstreamInteraction.source_code` | `find_interaction_by_source_code` |
+| Java | `WorkstreamInteraction.sourceCode()` | `findInteractionBySourceCode` |
+| .NET | `WorkstreamInteraction.SourceCode` | `FindInteractionBySourceCode` |
+| Rust | `WorkstreamInteraction::source_code` | `find_interaction_by_source_code` |
+
+Interaction `sourceCode` is stable Workstream configuration intended for
+integration lookup. The helper searches the complete interaction catalog
+returned by the fetch at that point in time, without filtering by status.
+Cloned Workstreams preserve configured source codes but receive new
+interaction IDs. Resolve the code to an interaction, then submit only its
+`interactionId`. Direct interaction-ID integrations remain supported, and
+Client API still validates Workstream membership and submission eligibility.
 
 ## Development
 

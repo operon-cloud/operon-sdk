@@ -6,7 +6,7 @@ session APIs. Requires Python 3.10 or newer.
 ## Installation
 
 ```bash
-pip install operon-sdk==1.4.2
+pip install operon-sdk==1.5.0
 ```
 
 ## Client Credentials
@@ -73,7 +73,12 @@ state = workstream.find_state_by_source_code("READY_FOR_REVIEW")
 if state is None:
     raise RuntimeError("state mapping not configured")
 
-request = TransactionRequest.new("case-123", "int-review")
+catalog = await client.get_workstream_interactions()
+interaction = catalog.find_interaction_by_source_code("CLAIM_REVIEWED")
+if interaction is None:
+    raise RuntimeError("interaction mapping not configured")
+
+request = TransactionRequest.new("case-123", interaction.id)
 request.state_id = state.id
 request.state_label = state.name
 request.active_time_seconds = 37
@@ -81,18 +86,29 @@ request.with_payload_bytes(b'{"caseId":"case-123"}')
 
 transaction = await client.submit_transaction(request)
 
-catalog = await client.get_workstream_interactions()
 movements = [
-    interaction
-    for interaction in catalog.interactions
-    if interaction.type == INTERACTION_TYPE_MOVEMENT
+    catalog_interaction
+    for catalog_interaction in catalog.interactions
+    if catalog_interaction.type == INTERACTION_TYPE_MOVEMENT
 ]
 ```
 
-`sourceCode` belongs to Workstream configuration; submit the resolved
-`state_id`, not the source code. Active time must be non-negative. Payload
-bytes are hashed locally with SHA-256, and only `payloadHash` is sent over the
-transaction wire.
+`WorkstreamInteraction.source_code` exposes interaction configuration; resolve
+it with `WorkstreamInteractionsResponse.find_interaction_by_source_code`. State
+`sourceCode` resolves to `stateId`; interaction `sourceCode` resolves to
+`interactionId`. Neither source code belongs in transaction JSON. Active time
+must be non-negative. Payload bytes are hashed locally with SHA-256, and only
+`payloadHash` is sent over the transaction wire. Successful helper lookup can
+still be rejected by Client API for status or membership reasons.
+
+The helper searches the complete interaction catalog returned by the fetch at
+that point in time, without filtering by status. Cloned Workstreams preserve
+configured source codes but receive new interaction IDs.
+
+Direct interaction-ID integration remains supported. The lookup does not
+cache IDs; callers choose when to fetch or refresh the catalog. Interaction
+source codes are intended to be stable integration configuration, but an
+administrator changing or clearing one can break code-based resolution.
 
 ## Additional APIs
 

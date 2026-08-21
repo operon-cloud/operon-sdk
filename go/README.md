@@ -5,7 +5,7 @@ Go client for Operon transaction, Workstream, signature, and session APIs.
 ## Installation
 
 ```bash
-go get github.com/operon-cloud/operon-sdk/go@v1.4.2
+go get github.com/operon-cloud/operon-sdk/go@v1.5.0
 ```
 
 ## Client Credentials
@@ -74,8 +74,10 @@ creation. It does not call the provider again between those two requests.
 
 ## State And Transaction Data
 
-Resolve external state codes from the Workstream catalog, then submit the
-resolved state ID:
+`operon.WorkstreamInteraction.SourceCode` exposes interaction configuration;
+resolve it with `WorkstreamInteractionsResponse.FindInteractionBySourceCode`.
+Resolve state and interaction codes from their catalogs, then submit the
+resolved IDs:
 
 ```go
 workstream, err := client.GetWorkstream(ctx)
@@ -87,31 +89,50 @@ if state == nil {
 	log.Fatal("state mapping not configured")
 }
 
+catalog, err := client.GetWorkstreamInteractions(ctx)
+if err != nil {
+	log.Fatal(err)
+}
+interaction := catalog.FindInteractionBySourceCode("CLAIM_REVIEWED")
+if interaction == nil {
+	log.Fatal("interaction mapping not configured")
+}
+
 activeSeconds := 37
 _, err = client.SubmitTransaction(ctx, operon.TransactionRequest{
-	CorrelationID:    "case-123",
-	InteractionID:    "int-review",
-	StateID:          state.ID,
-	StateLabel:       state.Name,
+	CorrelationID:     "case-123",
+	InteractionID:     interaction.ID,
+	StateID:           state.ID,
+	StateLabel:        state.Name,
 	ActiveTimeSeconds: &activeSeconds,
-	Payload:          []byte(`{"caseId":"case-123"}`),
+	Payload:           []byte(`{"caseId":"case-123"}`),
 })
 if err != nil {
 	log.Fatal(err)
 }
-```
 
-`sourceCode` is Workstream configuration, not transaction data. The SDK hashes
-`Payload` locally with SHA-256 and sends only `payloadHash`; raw payload bytes
-remain in the caller process. Negative active time is rejected locally.
-
-Interaction catalogs use `operon.InteractionTypeMovement` for movement events:
-
-```go
-if interaction.Type == operon.InteractionTypeMovement {
-	// Apply movement-specific application behavior.
+for _, catalogInteraction := range catalog.Interactions {
+	if catalogInteraction.Type == operon.InteractionTypeMovement {
+		// Apply movement-specific application behavior.
+	}
 }
 ```
+
+State `sourceCode` resolves to `stateId`; interaction `sourceCode` resolves to
+`interactionId`. Neither source code belongs in transaction JSON. The SDK
+hashes `Payload` locally with SHA-256 and sends only `payloadHash`; raw payload
+bytes remain in the caller process. Negative active time is rejected locally.
+Successful helper lookup can still be rejected by Client API for status or
+membership reasons.
+
+The helper searches the complete interaction catalog returned by the fetch at
+that point in time, without filtering by status. Cloned Workstreams preserve
+configured source codes but receive new interaction IDs.
+
+Direct interaction-ID integration remains supported. The lookup does not
+cache IDs; callers choose when to fetch or refresh the catalog. Interaction
+source codes are intended to be stable integration configuration, but an
+administrator changing or clearing one can break code-based resolution.
 
 ## Additional APIs
 

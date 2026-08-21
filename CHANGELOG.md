@@ -2,6 +2,26 @@
 
 All notable SDK changes are documented in this file.
 
+## v1.5.0 - 2026-08-21
+
+### All SDKs
+
+- Enhanced the public `WorkstreamInteraction` model with the optional
+  interaction `sourceCode` returned by Client API.
+- Added response-level interaction source-code lookup helpers in Go, Node.js,
+  Python, Java, .NET, and Rust. Lookup trims surrounding whitespace, compares
+  case-insensitively, returns the first catalog match, and does not filter by
+  interaction status.
+- Documented the clone-safe fetch-resolve-submit pattern: cloned Workstreams
+  preserve configured source codes while receiving new interaction IDs.
+- Kept the transaction wire contract unchanged. SDK requests continue to send
+  only the resolved `interactionId`; they do not add `sourceCode` or
+  `interactionSourceCode`.
+- Preserved the pre-v1.5.0 Java interaction constructor through an overload.
+  Go callers using unkeyed `WorkstreamInteraction` literals and Rust callers
+  using direct struct literals must add the new field; normal catalog
+  deserialization remains additive.
+
 ## v1.4.2 - 2026-08-05
 
 ### All SDKs

@@ -5,7 +5,7 @@
 ## Installation
 
 ```bash
-dotnet add package Operon.Sdk --version 1.4.2
+dotnet add package Operon.Sdk --version 1.5.0
 ```
 
 ## Client Credentials
@@ -71,27 +71,42 @@ var workstream = await client.GetWorkstreamAsync();
 var state = workstream.FindStateBySourceCode("READY_FOR_REVIEW")
     ?? throw new InvalidOperationException("state mapping not configured");
 
+var catalog = await client.GetWorkstreamInteractionsAsync();
+var interaction = catalog.FindInteractionBySourceCode("CLAIM_REVIEWED")
+    ?? throw new InvalidOperationException("interaction mapping not configured");
+
 var transaction = await client.SubmitTransactionAsync(new TransactionRequest
 {
     CorrelationId = "case-123",
-    InteractionId = "int-review",
+    InteractionId = interaction.Id,
     StateId = state.Id,
     StateLabel = state.Name,
     ActiveTimeSeconds = 37,
     PayloadBytes = JsonSerializer.SerializeToUtf8Bytes(new { caseId = "case-123" })
 });
 
-var catalog = await client.GetWorkstreamInteractionsAsync();
 var movements = catalog.Interactions.Where(
-    interaction => interaction.Type == InteractionTypes.Movement
+    catalogInteraction => catalogInteraction.Type == InteractionTypes.Movement
 );
 ```
 
-`sourceCode` belongs to Workstream configuration; submit the resolved `StateId`,
-not the source code. Active time must be non-negative. Payload bytes are hashed
-locally with SHA-256, and only `payloadHash` is sent over the transaction wire.
-Movement is an interaction type; route endpoint fields are not part of the shared
-SDK model.
+`WorkstreamInteraction.SourceCode` exposes interaction configuration; resolve
+it with `WorkstreamInteractionsResponse.FindInteractionBySourceCode`. State
+`sourceCode` resolves to `stateId`; interaction `sourceCode` resolves to
+`interactionId`. Neither source code belongs in transaction JSON. Active time
+must be non-negative. Payload bytes are hashed locally with SHA-256, and only
+`payloadHash` is sent over the transaction wire. Successful helper lookup can
+still be rejected by Client API for status or membership reasons. Movement is
+an interaction type; route endpoint fields are not part of the shared SDK model.
+
+The helper searches the complete interaction catalog returned by the fetch at
+that point in time, without filtering by status. Cloned Workstreams preserve
+configured source codes but receive new interaction IDs.
+
+Direct interaction-ID integration remains supported. The lookup does not
+cache IDs; callers choose when to fetch or refresh the catalog. Interaction
+source codes are intended to be stable integration configuration, but an
+administrator changing or clearing one can break code-based resolution.
 
 ## Additional APIs
 

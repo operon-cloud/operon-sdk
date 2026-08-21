@@ -7,7 +7,7 @@ APIs.
 
 ```toml
 [dependencies]
-operon-sdk = "1.4.2"
+operon-sdk = "1.5.0"
 async-trait = "0.1"
 ```
 
@@ -62,13 +62,21 @@ operation token, and reuses it for managed signing and transaction creation.
 
 ```rust
 use operon_sdk::models::{TransactionRequest, INTERACTION_TYPE_MOVEMENT};
+use operon_sdk::OperonError;
 
 let workstream = client.get_workstream(None).await?;
 let state = workstream
     .find_state_by_source_code("READY_FOR_REVIEW")
     .ok_or_else(|| OperonError::validation("state mapping not configured"))?;
 
-let request = TransactionRequest::new("case-123", "int-review")?
+let catalog = client.get_workstream_interactions(None).await?;
+let interaction = catalog
+    .find_interaction_by_source_code("CLAIM_REVIEWED")
+    .ok_or_else(|| OperonError::validation(
+        "interaction mapping not configured"
+    ))?;
+
+let request = TransactionRequest::new("case-123", interaction.id.clone())?
     .with_state_id(state.id.clone())
     .with_state_label(state.name.clone())
     .with_active_time_seconds(37)
@@ -76,17 +84,30 @@ let request = TransactionRequest::new("case-123", "int-review")?
 
 let transaction = client.submit_transaction(request).await?;
 
-let catalog = client.get_workstream_interactions(None).await?;
 let movements = catalog
     .interactions
     .iter()
-    .filter(|interaction| interaction.r#type.as_deref() == Some(INTERACTION_TYPE_MOVEMENT));
+    .filter(|catalog_interaction| {
+        catalog_interaction.r#type.as_deref() == Some(INTERACTION_TYPE_MOVEMENT)
+    });
 ```
 
-`sourceCode` belongs to Workstream configuration; submit the resolved
-`state_id`, not the source code. Active time must be non-negative. Payload
-bytes are hashed locally with SHA-256, and only `payloadHash` is sent over the
-transaction wire.
+`WorkstreamInteraction::source_code` exposes interaction configuration; resolve
+it with `WorkstreamInteractionsResponse::find_interaction_by_source_code`.
+State `sourceCode` resolves to `stateId`; interaction `sourceCode` resolves to
+`interactionId`. Neither source code belongs in transaction JSON. Active time
+must be non-negative. Payload bytes are hashed locally with SHA-256, and only
+`payloadHash` is sent over the transaction wire. Successful helper lookup can
+still be rejected by Client API for status or membership reasons.
+
+The helper searches the complete interaction catalog returned by the fetch at
+that point in time, without filtering by status. Cloned Workstreams preserve
+configured source codes but receive new interaction IDs.
+
+Direct interaction-ID integration remains supported. The lookup does not
+cache IDs; callers choose when to fetch or refresh the catalog. Interaction
+source codes are intended to be stable integration configuration, but an
+administrator changing or clearing one can break code-based resolution.
 
 ## Additional APIs
 

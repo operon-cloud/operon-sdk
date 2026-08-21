@@ -10,14 +10,14 @@ Maven:
 <dependency>
   <groupId>cloud.operon</groupId>
   <artifactId>operon-sdk</artifactId>
-  <version>1.4.2</version>
+  <version>1.5.0</version>
 </dependency>
 ```
 
 Gradle:
 
 ```kotlin
-implementation("cloud.operon:operon-sdk:1.4.2")
+implementation("cloud.operon:operon-sdk:1.5.0")
 ```
 
 ## Client Credentials
@@ -77,10 +77,15 @@ var workstream = client.getWorkstream();
 var state = workstream.findStateBySourceCode("READY_FOR_REVIEW")
     .orElseThrow(() -> new IllegalStateException("state mapping not configured"));
 
+var catalog = client.getWorkstreamInteractions();
+var interaction = catalog.findInteractionBySourceCode("CLAIM_REVIEWED")
+    .orElseThrow(() ->
+        new IllegalStateException("interaction mapping not configured"));
+
 var transaction = client.submitTransaction(
     TransactionRequest.builder()
         .correlationId("case-123")
-        .interactionId("int-review")
+        .interactionId(interaction.id())
         .stateId(state.id())
         .stateLabel(state.name())
         .activeTimeSeconds(37)
@@ -88,14 +93,28 @@ var transaction = client.submitTransaction(
         .build()
 );
 
-var movements = client.getWorkstreamInteractions().interactions().stream()
-    .filter(interaction -> InteractionTypes.MOVEMENT.equals(interaction.type()))
+var movements = catalog.interactions().stream()
+    .filter(catalogInteraction ->
+        InteractionTypes.MOVEMENT.equals(catalogInteraction.type()))
     .toList();
 ```
 
-`sourceCode` belongs to Workstream configuration; submit the resolved `stateId`,
-not the source code. Active time must be non-negative. Payload bytes are hashed
-locally with SHA-256, and only `payloadHash` is sent over the transaction wire.
+`WorkstreamInteraction.sourceCode()` exposes interaction configuration; resolve
+it with `WorkstreamInteractionsResponse.findInteractionBySourceCode`. State
+`sourceCode` resolves to `stateId`; interaction `sourceCode` resolves to
+`interactionId`. Neither source code belongs in transaction JSON. Active time
+must be non-negative. Payload bytes are hashed locally with SHA-256, and only
+`payloadHash` is sent over the transaction wire. Successful helper lookup can
+still be rejected by Client API for status or membership reasons.
+
+The helper searches the complete interaction catalog returned by the fetch at
+that point in time, without filtering by status. Cloned Workstreams preserve
+configured source codes but receive new interaction IDs.
+
+Direct interaction-ID integration remains supported. The lookup does not
+cache IDs; callers choose when to fetch or refresh the catalog. Interaction
+source codes are intended to be stable integration configuration, but an
+administrator changing or clearing one can break code-based resolution.
 
 ## Additional APIs
 
