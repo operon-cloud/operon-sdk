@@ -270,8 +270,8 @@ if err := heartbeatClient.Init(ctx); err != nil {
 ```
 
 `ValidateSession` validates a supplied PAT once, whereas heartbeat is a
-background client behavior started by `Init`; `Close` stops it and releases the
-client's SDK-owned resources. Keep their lifecycles distinct.
+background client behavior started by `Init`; `Close` stops optional background
+heartbeat work. Keep their lifecycles distinct.
 
 ### Submit using PAT helpers
 
@@ -302,14 +302,17 @@ participants, err := operon.FetchWorkstreamParticipants(ctx, operon.WorkstreamDa
 if err != nil {
 	return err
 }
-interaction := operon.InteractionSummary{ID: configuredInteraction.ID}
+if participants.HasMore {
+	return errors.New("participant catalog is incomplete; cannot resolve interaction target DID")
+}
+targetDID := ""
 for _, participant := range participants.Participants {
 	if participant.ID == configuredInteraction.TargetParticipantID {
-		interaction.TargetDID = participant.DID
+		targetDID = participant.DID
 		break
 	}
 }
-if strings.TrimSpace(interaction.TargetDID) == "" {
+if strings.TrimSpace(targetDID) == "" {
 	return errors.New("interaction target DID not configured")
 }
 
@@ -324,8 +327,8 @@ if err != nil {
 activeSeconds := 37
 transaction, err := operon.SubmitTransactionWithPAT(ctx, operon.ClientAPIConfig{}, pat, operon.TransactionRequest{
 	CorrelationID:     "case-123",
-	InteractionID:     interaction.ID,
-	TargetDID:         interaction.TargetDID,
+	InteractionID:     configuredInteraction.ID,
+	TargetDID:         targetDID,
 	StateID:           state.ID,
 	StateLabel:        state.Name,
 	ActiveTimeSeconds: &activeSeconds,
@@ -350,6 +353,10 @@ configured model (catalog) values, compare case-insensitively, and return the
 first catalog match.
 Blank or unknown codes return `nil`. Neither helper filters active, inactive,
 archived, missing, or future status values.
+
+Under the current Client API contract, `GetWorkstreamInteractions` and
+`FetchWorkstreamInteractions` return the complete interaction catalog at fetch
+time with `HasMore` set to `false`.
 
 Source codes are discovery metadata and are not serialized in transaction JSON:
 only resolved IDs are submitted. A successful lookup can still fail server-side

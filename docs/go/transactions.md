@@ -77,7 +77,9 @@ The helper lookups trim input and configured model values, compare
 case-insensitively, and return the first match. They return `nil` for blank or
 unknown codes and do not filter catalog results by state or interaction status.
 Refresh after administrative mapping changes and fail explicitly instead of using
-a stale ID.
+a stale ID. Under the current Client API contract,
+`GetWorkstreamInteractions` and `FetchWorkstreamInteractions` return the
+complete interaction catalog at fetch time with `HasMore` set to `false`.
 
 ## Build And Submit
 
@@ -146,4 +148,4 @@ if interaction.Type == operon.InteractionTypeMovement {
 defer client.Close()
 ```
 
-Closing stops the optional session heartbeat and clears SDK-owned auth state.
+Closing stops optional background heartbeat work.
