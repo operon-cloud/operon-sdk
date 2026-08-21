@@ -25,24 +25,39 @@ Language guides:
 - [.NET](dotnet/README.md)
 - [Rust](rust/README.md)
 
-## Shared Contract
+## Clone-safe transaction workflow
 
-Each SDK supports either complete client credentials or a caller-injected token
-provider. The two auth modes cannot be mixed. Injected providers own token
-acquisition, caching, and refresh policy; the SDK normalizes each returned token
-and fills absent metadata from JWT claims when available.
+Operon generates Workstream state and interaction IDs. When a Workstream is
+cloned, the clone receives new IDs while retaining its configured source codes.
+Build a transaction from the current catalog rather than copying IDs from the
+source Workstream:
 
-Transaction submission uses one token selected after interaction enrichment for
-both managed signing and the final create request. The current token must carry
-a participant DID when managed signing is used. Payload bytes are hashed locally
-with SHA-256, and only the hash is sent over the transaction wire.
+1. Fetch the Workstream and resolve `READY_FOR_REVIEW` to its `stateId`.
+2. Fetch the complete interaction catalog and resolve `CLAIM_REVIEWED` to its
+   `interactionId`.
+3. Submit correlation `case-123`, 37 active seconds, and payload
+   `{"caseId":"case-123"}`.
 
-Workstream models expose state catalog fields and helpers for ID, name,
-`sourceCode`, default-state, and active-state lookup. Resolve an upstream
-`sourceCode` to a state ID before building a transaction; `sourceCode` itself is
-Workstream configuration and is not a transaction field. Transaction models also
-support non-negative active time, and interaction catalogs expose the `movement`
-type constant.
+Only the resolved IDs are serialized into the transaction. Source codes are
+discovery metadata, never transaction fields. Lookup trims whitespace, is
+case-insensitive, returns the first catalog match, and does not filter by
+status. A successful lookup can still be rejected by Client API for Workstream
+membership or submission eligibility.
+
+If an administrator changes a mapping, refresh the catalog and fail clearly
+when the code is no longer present; there is no implicit stale-ID fallback.
+Direct state-ID and interaction-ID submission remains supported.
+
+## Language cookbooks
+
+- [Go](go/README.md#complete-quickstart)
+- [Node.js](node/README.md#complete-quickstart)
+- [Python](python/README.md#complete-quickstart)
+- [Java](java/README.md#complete-quickstart)
+- [.NET](dotnet/README.md#complete-quickstart)
+- [Rust](rust/README.md#complete-quickstart)
+
+### Language-native interaction lookup APIs
 
 | SDK | Interaction model enhancement | Response lookup |
 | --- | --- | --- |
