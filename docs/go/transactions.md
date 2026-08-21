@@ -3,7 +3,7 @@
 ## Install
 
 ```bash
-go get github.com/operon-cloud/operon-sdk/go@v1.4.2
+go get github.com/operon-cloud/operon-sdk/go@v1.5.0
 ```
 
 ## Choose One Auth Mode
