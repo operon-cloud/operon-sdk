@@ -1,7 +1,7 @@
 # SDK README Cookbook Design
 
 Date: 2026-08-21
-Status: Approved design; pending written-spec review
+Status: Approved
 Release documented: 1.5.0
 
 ## Owning Repository
