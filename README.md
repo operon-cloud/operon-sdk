@@ -9,50 +9,15 @@ All SDKs implement the coordinated `1.5.0` contract.
 
 | Language | Package | Install |
 | --- | --- | --- |
-| Go | `github.com/operon-cloud/operon-sdk/go` | `go get github.com/operon-cloud/operon-sdk/go@v1.5.0` |
-| Node.js | `@operoncloud/operon-sdk` | `npm install @operoncloud/operon-sdk@1.5.0` |
-| Python | `operon-sdk` | `pip install operon-sdk==1.5.0` |
-| Java | `cloud.operon:operon-sdk` | Maven/Gradle version `1.5.0` |
-| .NET | `Operon.Sdk` | `dotnet add package Operon.Sdk --version 1.5.0` |
-| Rust | `operon-sdk` | Cargo version `1.5.0` |
+| [Go](go/README.md) | `github.com/operon-cloud/operon-sdk/go` | `go get github.com/operon-cloud/operon-sdk/go@v1.5.0` |
+| [Node.js](node/README.md) | `@operoncloud/operon-sdk` | `npm install @operoncloud/operon-sdk@1.5.0` |
+| [Python](python/README.md) | `operon-sdk` | `pip install operon-sdk==1.5.0` |
+| [Java](java/README.md) | `cloud.operon:operon-sdk` | Maven/Gradle version `1.5.0` |
+| [.NET](dotnet/README.md) | `Operon.Sdk` | `dotnet add package Operon.Sdk --version 1.5.0` |
+| [Rust](rust/README.md) | `operon-sdk` | Cargo version `1.5.0` |
 
 These public guides are for server-side external M2M integrations using
 Operon-issued client credentials.
-
-Language guides:
-
-- [Go](go/README.md)
-- [Node.js](node/README.md)
-- [Python](python/README.md)
-- [Java](java/README.md)
-- [.NET](dotnet/README.md)
-- [Rust](rust/README.md)
-
-## Language cookbooks
-
-- [Go](go/README.md#complete-quickstart)
-- [Node.js](node/README.md#complete-quickstart)
-- [Python](python/README.md#complete-quickstart)
-- [Java](java/README.md#complete-quickstart)
-- [.NET](dotnet/README.md#complete-quickstart)
-- [Rust](rust/README.md#complete-quickstart)
-
-### Language-native state and interaction lookup APIs
-
-| SDK | State code-name lookup | Interaction code-name lookup |
-| --- | --- | --- |
-| Go | `Workstream.FindStateBySourceCode` | `WorkstreamInteractionsResponse.FindInteractionBySourceCode` |
-| Node.js | `findWorkstreamStateBySourceCode` | `findWorkstreamInteractionBySourceCode` |
-| Python | `Workstream.find_state_by_source_code` | `WorkstreamInteractionsResponse.find_interaction_by_source_code` |
-| Java | `Workstream.findStateBySourceCode` | `WorkstreamInteractionsResponse.findInteractionBySourceCode` |
-| .NET | `Workstream.FindStateBySourceCode` | `WorkstreamInteractionsResponse.FindInteractionBySourceCode` |
-| Rust | `Workstream::find_state_by_source_code` | `WorkstreamInteractionsResponse::find_interaction_by_source_code` |
-
-Both helpers resolve a configured `sourceCode` code name to the corresponding
-Operon platform ID. State lookup searches the states included in the Workstream
-response; interaction lookup searches the complete interaction catalog returned
-by the interaction fetch. Neither lookup establishes Workstream membership or
-submission eligibility; Client API remains authoritative.
 
 ## Development
 
@@ -92,6 +57,23 @@ when the code is no longer present; there is no implicit stale-ID fallback.
 An integration may instead store the current Workstream's platform IDs and
 submit those values directly. They are still Operon-generated IDs, not IDs
 owned by the integrating application.
+
+### Language-native state and interaction lookup APIs
+
+| SDK | State code-name lookup | Interaction code-name lookup |
+| --- | --- | --- |
+| Go | `Workstream.FindStateBySourceCode` | `WorkstreamInteractionsResponse.FindInteractionBySourceCode` |
+| Node.js | `findWorkstreamStateBySourceCode` | `findWorkstreamInteractionBySourceCode` |
+| Python | `Workstream.find_state_by_source_code` | `WorkstreamInteractionsResponse.find_interaction_by_source_code` |
+| Java | `Workstream.findStateBySourceCode` | `WorkstreamInteractionsResponse.findInteractionBySourceCode` |
+| .NET | `Workstream.FindStateBySourceCode` | `WorkstreamInteractionsResponse.FindInteractionBySourceCode` |
+| Rust | `Workstream::find_state_by_source_code` | `WorkstreamInteractionsResponse::find_interaction_by_source_code` |
+
+Both helpers resolve a configured `sourceCode` code name to the corresponding
+Operon platform ID. State lookup searches the states included in the Workstream
+response; interaction lookup searches the complete interaction catalog returned
+by the interaction fetch. Neither lookup establishes Workstream membership or
+submission eligibility; Client API remains authoritative.
 
 ## Security
 
