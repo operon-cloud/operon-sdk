@@ -99,6 +99,7 @@ func TestSubmitTransactionWithPATSuccess(t *testing.T) {
 		assert.Contains(handlerErrors, body, "payloadHash")
 		assert.Equal(handlerErrors, expectedPayloadHash, body["payloadHash"])
 		assert.NotContains(handlerErrors, body, "sourceCode")
+		assert.NotContains(handlerErrors, body, "interactionSourceCode")
 		assert.NotContains(handlerErrors, body, "sourceResourceType")
 		assert.NotContains(handlerErrors, body, "sourceResourceId")
 		assert.Equal(handlerErrors, "channel-123", body["workstreamId"])

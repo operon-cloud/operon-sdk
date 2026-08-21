@@ -199,6 +199,7 @@ func TestClientSubmitTransactionWithInjectedTokenProvider(t *testing.T) {
 			assert.Contains(handlerErrors, bodyMap, "payloadHash")
 			assert.Equal(handlerErrors, expectedPayloadHash, bodyMap["payloadHash"])
 			assert.NotContains(handlerErrors, bodyMap, "sourceCode")
+			assert.NotContains(handlerErrors, bodyMap, "interactionSourceCode")
 			assert.NotContains(handlerErrors, bodyMap, "stateSourceCode")
 			assert.NotContains(handlerErrors, bodyMap, "sourceResourceType")
 			assert.NotContains(handlerErrors, bodyMap, "sourceResourceId")
@@ -690,6 +691,7 @@ func TestClientSubmitTransactionWithManualSignature(t *testing.T) {
 				return
 			}
 			assert.NotContains(handlerErrors, bodyMap, "sourceCode")
+			assert.NotContains(handlerErrors, bodyMap, "interactionSourceCode")
 			assert.NotContains(handlerErrors, bodyMap, "stateSourceCode")
 			assert.Contains(handlerErrors, bodyMap, "payloadHash")
 			assert.Equal(handlerErrors, expectedPayloadHash, bodyMap["payloadHash"])

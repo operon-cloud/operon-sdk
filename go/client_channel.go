@@ -22,6 +22,7 @@ type WorkstreamInteraction struct {
 	Name                string            `json:"name,omitempty"`
 	Description         string            `json:"description,omitempty"`
 	Status              string            `json:"status,omitempty"`
+	SourceCode          string            `json:"sourceCode,omitempty"`
 	SourceParticipantID string            `json:"sourceParticipantId,omitempty"`
 	TargetParticipantID string            `json:"targetParticipantId,omitempty"`
 	Workstreams         []string          `json:"workstreams,omitempty"`
@@ -44,6 +45,23 @@ type WorkstreamInteractionsResponse struct {
 	Page         int                     `json:"page"`
 	PageSize     int                     `json:"pageSize"`
 	HasMore      bool                    `json:"hasMore"`
+}
+
+// FindInteractionBySourceCode returns the first interaction whose source code matches sourceCode.
+func (r *WorkstreamInteractionsResponse) FindInteractionBySourceCode(sourceCode string) *WorkstreamInteraction {
+	lookup := strings.TrimSpace(sourceCode)
+	if r == nil || lookup == "" {
+		return nil
+	}
+
+	for i := range r.Interactions {
+		interaction := &r.Interactions[i]
+		if configured := strings.TrimSpace(interaction.SourceCode); configured != "" && strings.EqualFold(configured, lookup) {
+			return interaction
+		}
+	}
+
+	return nil
 }
 
 // WorkstreamParticipant represents a participant linked to the authenticated workstream.

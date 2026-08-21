@@ -32,6 +32,7 @@ func TestClientGetWorkstreamInteractionsUsesTokenWorkstream(t *testing.T) {
 					{
 						ID:                  "interaction-1",
 						Status:              "active",
+						SourceCode:          "primary-client-code",
 						SourceParticipantID: "participant-src",
 						TargetParticipantID: "participant-dst",
 						Workstreams:         []string{"channel-abc"},
@@ -60,6 +61,8 @@ func TestClientGetWorkstreamInteractionsUsesTokenWorkstream(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, resp.Interactions, 1)
 	require.Equal(t, "interaction-1", resp.Interactions[0].ID)
+	require.Equal(t, "primary-client-code", resp.Interactions[0].SourceCode)
+	require.Equal(t, "interaction-1", resp.FindInteractionBySourceCode(" PRIMARY-CLIENT-CODE ").ID)
 }
 
 func TestClientGetWorkstreamParticipantsAllowsOverride(t *testing.T) {
@@ -146,10 +149,11 @@ func TestFetchWorkstreamInteractionsUsesPATClaim(t *testing.T) {
 		payload := operon.WorkstreamInteractionsResponse{
 			Interactions: []operon.WorkstreamInteraction{
 				{
-					ID:        "interaction-xyz",
-					Status:    "active",
-					CreatedAt: time.Now().UTC(),
-					UpdatedAt: time.Now().UTC(),
+					ID:         "interaction-xyz",
+					Status:     "active",
+					SourceCode: "pat-code",
+					CreatedAt:  time.Now().UTC(),
+					UpdatedAt:  time.Now().UTC(),
 				},
 			},
 			TotalCount: 1,
@@ -173,6 +177,8 @@ func TestFetchWorkstreamInteractionsUsesPATClaim(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, resp.Interactions, 1)
 	require.Equal(t, "interaction-xyz", resp.Interactions[0].ID)
+	require.Equal(t, "pat-code", resp.Interactions[0].SourceCode)
+	require.Equal(t, "interaction-xyz", resp.FindInteractionBySourceCode("PAT-CODE").ID)
 }
 
 func TestFetchWorkstreamParticipantsAllowsOverride(t *testing.T) {
