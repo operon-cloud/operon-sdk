@@ -17,7 +17,9 @@ All SDKs implement the coordinated `1.5.0` contract.
 | [Rust](rust/README.md) | `operon-sdk` | Cargo version `1.5.0` |
 
 These public guides are for server-side external M2M integrations using
-Operon-issued client credentials.
+Operon-issued client credentials. Start with the
+[Operon.Cloud Getting Started Guide](https://console.operon.cloud/getting-started-guide)
+for Console setup, platform concepts, and the end-to-end integration path.
 
 ## Development
 
@@ -26,6 +28,9 @@ release gate runs all suites, linters, package builds, and artifact inspections
 before tags or registry publication.
 
 ## State and interaction code names vs. platform IDs
+
+The Console guide explains how administrators
+[configure Source Codes as stable lookup codes](https://console.operon.cloud/getting-started-guide#source-codes).
 
 States and interactions use the same reference model:
 

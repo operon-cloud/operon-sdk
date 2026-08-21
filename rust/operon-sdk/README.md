@@ -14,6 +14,10 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 ## Complete quickstart
 
+See
+[Reuse one client and submit in the Console guide](https://console.operon.cloud/getting-started-guide#sdk-integration)
+for the setup and lifecycle behind this example.
+
 Set `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`, then put both blocks below in
 the same Rust source file.
 
@@ -82,6 +86,8 @@ operation result.
 External integrations use Operon-issued client credentials. The SDK exchanges
 them for short-lived access tokens and manages renewal. Store credentials in a
 server-side secret manager; never embed them in browser or mobile code.
+Create the scoped M2M client as described in
+[Activate and connect](https://console.operon.cloud/getting-started-guide#activate-and-connect).
 
 ## Client lifecycle
 
@@ -99,6 +105,9 @@ credential sets.
 These recipes assume an initialized `client`.
 
 ### Resolve state and interaction code names to platform IDs
+
+Configure and maintain these mappings using
+[Source Codes in the Console guide](https://console.operon.cloud/getting-started-guide#source-codes).
 
 Use configured `source_code` code names to discover the current Operon platform
 IDs. States are included in the Workstream response; interactions are returned

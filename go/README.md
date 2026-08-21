@@ -11,6 +11,10 @@ go get github.com/operon-cloud/operon-sdk/go@v1.5.0
 
 ## Complete quickstart
 
+See
+[Reuse one client and submit in the Console guide](https://console.operon.cloud/getting-started-guide#sdk-integration)
+for the setup and lifecycle behind this example.
+
 Set `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`. Put both blocks below in the
 same `main` package.
 
@@ -100,6 +104,8 @@ token's Workstream context; passing one explicitly overrides that context.
 External integrations use Operon-issued client credentials. The SDK exchanges
 them for short-lived access tokens and manages renewal. Store credentials in a
 server-side secret manager; never embed them in browser or mobile code.
+Create the scoped M2M client as described in
+[Activate and connect](https://console.operon.cloud/getting-started-guide#activate-and-connect).
 
 ## Client lifecycle
 
@@ -114,6 +120,9 @@ invocations can reuse it; use separate clients for separate credential sets.
 ## Cookbook
 
 ### Resolve state and interaction code names to platform IDs
+
+Configure and maintain these mappings using
+[Source Codes in the Console guide](https://console.operon.cloud/getting-started-guide#source-codes).
 
 Use this when administrators configure `sourceCode` code names and your
 application must discover the current Operon platform IDs before submitting.
