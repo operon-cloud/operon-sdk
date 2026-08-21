@@ -1,8 +1,10 @@
 # Interaction Source Code SDK Functional Scope
 
 Date: 2026-08-20
+Reviewed: 2026-08-21
 Status: Approved functional scope
 Phase: 2 - SDK
+Release: 1.5.0
 
 ## Owning Repository
 
@@ -21,8 +23,8 @@ or release artifacts and must not create an SDK implementation plan.
 
 ## Platform Dependency
 
-Phase 2 begins only after the platform interaction catalog exposes this
-optional property:
+Phase 1 is complete. The platform interaction catalog exposes this optional
+property:
 
 ```json
 {
@@ -36,6 +38,10 @@ The catalog endpoint remains:
 ```text
 GET /client-api/v1/workstreams/{workstreamId}/interactions
 ```
+
+The Client API aggregates all underlying data-service pages before returning a
+successful response. The returned response therefore contains the complete
+Workstream interaction catalog at fetch time and reports `hasMore: false`.
 
 The platform guarantees that configured non-empty source codes are trimmed and
 case-insensitively unique within a Workstream under normal authoritative write
@@ -100,6 +106,11 @@ Required public model additions are:
 | .NET | nullable `string? SourceCode` property |
 | Rust | `source_code: Option<String>` with serde rename `sourceCode` |
 
+The Java record must retain an overload with the pre-v1.5.0 constructor
+signature that delegates to the expanded record constructor with a null source
+code. This preserves existing constructor calls while exposing the new record
+component.
+
 The field belongs to `WorkstreamInteraction`, not `InteractionSummary`, unless
 a future server contract independently adds it to another payload. Missing
 values must decode using each SDK's established optional-field convention and
@@ -148,17 +159,19 @@ All six SDKs must produce the same observable result:
 9. Do not mutate the response, interaction, transaction request, or client
    configuration.
 10. Do not perform a network request.
-11. Search only `response.interactions`; do not follow pagination metadata or
-    automatically fetch another page.
+11. Search only `response.interactions`.
+
+The helper is non-throwing. Blank input, an empty catalog, an absent configured
+value, or an unknown source code produces the language-native no-match value.
+Existing catalog-fetch and transaction-submission errors remain unchanged.
 
 The platform is expected to prevent normal duplicate configuration. Defining
 first-match behavior keeps the helper deterministic if legacy or externally
 written data contains duplicates.
 
-If `hasMore` is true and the helper returns no match, the result means only that
-the source code is absent from the fetched response. It does not prove that the
-complete server-side catalog lacks the code. SDK documentation must state this
-boundary rather than hiding pagination behind the helper.
+For a response returned by the current Client API endpoint, no match means that
+the source code was absent from the complete Workstream interaction catalog at
+fetch time.
 
 ### Behavior matrix
 
@@ -217,8 +230,7 @@ _, err = client.SubmitTransaction(ctx, operon.TransactionRequest{
 Each language README must provide its idiomatic equivalent and explain:
 
 - source code is Workstream interaction configuration;
-- the helper searches only the fetched catalog;
-- a no-match result is not globally conclusive when `hasMore` is true;
+- the helper searches the complete catalog returned by the fetch;
 - direct interaction-ID integration remains valid;
 - cloned Workstreams preserve source codes but contain new interaction IDs; and
 - successful lookup does not bypass Client API status or membership validation.
@@ -262,9 +274,10 @@ Every SDK must add native tests for the shared behavioral contract.
 - Nil/undefined/null response handling is verified where supported by the
   public signature.
 - The first catalog match is returned if a fixture contains duplicates.
-- Active, inactive, and archived interactions are all discoverable.
+- Active, inactive, archived, status-missing, and unknown-future-status
+  interactions are all discoverable.
 - The response and interactions are not mutated.
-- Pagination metadata is not followed and lookup causes no additional fetch.
+- Lookup causes no additional fetch.
 
 ### Transaction regression tests
 
@@ -276,8 +289,9 @@ Every SDK must add native tests for the shared behavioral contract.
 
 ### Documentation checks
 
-- Root and language-specific API documentation list the new model property and
-  helper.
+- The repository root README and all language READMEs list the new model
+  property and helper, including the separately published Python and Rust
+  package READMEs.
 - Every language includes a fetch-resolve-submit example.
 - Examples do not place source code in transaction payloads.
 
@@ -289,20 +303,29 @@ Phase 2 is functionally complete only when:
 2. All six native behavioral test suites pass.
 3. Each SDK's normal build, lint, formatting, and package verification passes.
 4. Documentation is consistent across languages.
-5. The SDK owner selects and applies a coordinated release version and release
-   process for all six packages.
+5. All six package manifests use version `1.5.0`, and the coordinated release
+   process completes for all six packages.
 6. Release notes describe the model addition, helper, clone-safe integration
-   purpose, and unchanged transaction wire contract.
+   purpose, unchanged transaction wire contract, and direct-construction
+   considerations.
 
-Version selection, task decomposition, file-by-file implementation steps,
-publishing commands, and release scheduling belong to the Phase 2 SDK worker's
-implementation and release plans. They are intentionally not specified here.
+The coordinated Phase 2 release version is `1.5.0`. Task decomposition,
+file-by-file implementation steps, publishing commands, and release scheduling
+belong to the Phase 2 SDK worker's implementation and release plans. They are
+intentionally not specified here.
 
 ## Compatibility
 
-The model addition is additive for normal deserialization. Existing customers
-may continue supplying interaction IDs directly and need not configure source
+Version `1.5.0` is a minor release containing a public model enhancement. The
+model addition is additive for normal deserialization. Existing customers may
+continue supplying interaction IDs directly and need not configure source
 codes.
+
+Customers who directly construct `WorkstreamInteraction` values may need to
+update Go unkeyed literals or Rust struct literals for the new field. Java must
+retain the pre-v1.5.0 constructor overload described above. These accepted
+construction considerations must be called out explicitly in the v1.5.0
+release notes; they do not change the transaction wire contract.
 
 The helper does not cache IDs. Customers choose when to fetch or refresh a
 catalog. This avoids hidden staleness behavior when an administrator changes a
