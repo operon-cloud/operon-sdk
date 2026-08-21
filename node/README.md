@@ -1,7 +1,7 @@
 # Operon Node.js SDK
 
-TypeScript and JavaScript client for Operon transaction, Workstream, signature,
-and session APIs. Requires Node.js 20 or newer.
+TypeScript and JavaScript client for Operon transaction, Workstream, and
+signature APIs. Requires Node.js 20 or newer.
 
 ## Installation
 
@@ -66,63 +66,15 @@ When omitted, the Workstream ID comes from the token context; the optional
 `workstreamId` argument on `getWorkstream` and catalog methods is an explicit
 override.
 
-## Authentication alternatives
+## Authentication
 
-### Injected token provider
-
-Use a provider when your application already obtains scoped access tokens.
-
-```ts
-import {
-  OperonClient,
-  createConfig,
-  type TokenProvider
-} from '@operoncloud/operon-sdk';
-
-const provider: TokenProvider = {
-  async token(signal) {
-    const token = await tokenService.getScopedToken({ signal });
-    return {
-      accessToken: token.value,
-      expiresAt: token.expiresAt,
-      participantDid: token.participantDid,
-      workstreamId: token.workstreamId
-    };
-  },
-  async forceRefresh(signal) {
-    const token = await tokenService.refreshScopedToken({ signal });
-    return { accessToken: token.value, expiresAt: token.expiresAt };
-  }
-};
-
-const client = new OperonClient(createConfig({ tokenProvider: provider }));
-```
-
-Provider mode cannot be combined with client ID, client secret, token URL,
-scope, or audience settings. `forceRefresh` is optional; the provider owns its
-cache and refresh policy. For one `submitTransaction` operation, the client
-selects one operation token and reuses it for managed signing and transaction
-creation.
-
-### Personal access token (PAT)
-
-Use a PAT for standalone Client API helpers or scripts that do not construct an
-`OperonClient`.
-
-```ts
-import { fetchWorkstream } from '@operoncloud/operon-sdk';
-
-const pat = process.env.OPERON_PAT!;
-const workstream = await fetchWorkstream({}, pat);
-```
-
-Treat a PAT as a secret, scope it narrowly, and rotate it before its configured
-lifetime expires. The complete PAT submission recipe appears below.
+External integrations use Operon-issued client credentials. The SDK exchanges
+them for short-lived access tokens and manages renewal. Store credentials in a
+server-side secret manager; never embed them in browser or mobile code.
 
 ## Cookbook
 
-Assume `client` is initialized unless a recipe explicitly uses standalone PAT
-helpers.
+Assume `client` is initialized for the recipes below.
 
 ### Refresh catalogs and resolve source codes
 
@@ -223,110 +175,6 @@ headers, then sends the raw payload bytes to the Operon verification endpoint.
 The bytes must remain identical—changing whitespace or serialization changes
 the hash—and this recipe does not submit anything.
 
-### Validate a session and configure heartbeat
-
-Use PAT session validation independently from client heartbeat configuration.
-
-```ts
-import {
-  OperonClient,
-  createConfig,
-  validateSession
-} from '@operoncloud/operon-sdk';
-
-const pat = process.env.OPERON_PAT!;
-const session = await validateSession({}, pat);
-console.log(session.participantDid);
-
-const heartbeatClient = new OperonClient(
-  createConfig({
-    clientId: process.env.OPERON_CLIENT_ID!,
-    clientSecret: process.env.OPERON_CLIENT_SECRET!,
-    sessionHeartbeatIntervalMs: 30_000
-  })
-);
-
-try {
-  await heartbeatClient.init();
-} finally {
-  await heartbeatClient.close();
-}
-```
-
-`validateSession` validates a PAT and returns session metadata; a positive
-`sessionHeartbeatIntervalMs` makes an initialized client maintain its session.
-Always close the heartbeat client to stop its timer.
-
-### Submit using PAT helpers
-
-Use this standalone flow when a PAT, rather than `OperonClient`, authenticates the full submission.
-
-```ts
-import { createHash } from 'node:crypto';
-import {
-  DEFAULT_SIGNING_ALGORITHM,
-  fetchWorkstream,
-  fetchWorkstreamInteractions,
-  fetchWorkstreamParticipants,
-  findWorkstreamInteractionBySourceCode,
-  findWorkstreamStateBySourceCode,
-  signHashWithPAT,
-  submitTransactionWithPAT
-} from '@operoncloud/operon-sdk';
-
-const pat = process.env.OPERON_PAT!;
-const workstream = await fetchWorkstream({}, pat);
-const state = findWorkstreamStateBySourceCode(workstream, 'READY_FOR_REVIEW');
-if (!state) {
-  throw new Error('state mapping not configured');
-}
-
-const interactions = await fetchWorkstreamInteractions({}, pat);
-const interaction = findWorkstreamInteractionBySourceCode(
-  interactions,
-  'CLAIM_REVIEWED'
-);
-if (!interaction) {
-  throw new Error('interaction mapping not configured');
-}
-if (!interaction.targetParticipantId) {
-  throw new Error('interaction target participant is not configured');
-}
-
-const participants = await fetchWorkstreamParticipants({}, pat);
-if (participants.hasMore) {
-  throw new Error('participant catalog is incomplete; cannot resolve interaction target DID');
-}
-const targetParticipant = participants.participants.find(
-  (participant) => participant.id === interaction.targetParticipantId
-);
-if (!targetParticipant?.did) {
-  throw new Error('interaction target participant DID is not configured');
-}
-
-const payload = '{"caseId":"case-123"}';
-const hash = createHash('sha256').update(payload).digest('base64url');
-const signature = await signHashWithPAT({}, pat, hash, DEFAULT_SIGNING_ALGORITHM);
-
-const transaction = await submitTransactionWithPAT({}, pat, {
-  correlationId: 'case-123',
-  interactionId: interaction.id,
-  targetDid: targetParticipant.did,
-  stateId: state.id,
-  stateLabel: state.name,
-  activeTimeSeconds: 37,
-  payload,
-  signature
-});
-
-console.log(transaction.id);
-```
-
-The PAT helpers derive an omitted Workstream ID from the PAT context and submit
-the signed payload hash. A public `WorkstreamInteraction` has
-`targetParticipantId`, not `targetDid`; resolve that ID through participants
-and stop if the catalog is incomplete or no DID is available.
-
 ## Lookup and submission behavior
 
 Source-code helpers trim values, compare case-insensitively, and return the
@@ -347,12 +195,9 @@ hash check. `activeTimeSeconds` must be non-negative.
 
 ## API summary
 
-Package-root exports include `OperonClient`, `createConfig`, `TokenProvider`,
-the source-code lookup helpers, interaction constants, `validateSession`, and
-PAT helpers: `fetchWorkstream`, `fetchWorkstreamInteractions`,
-`fetchWorkstreamParticipants`, `signHashWithPAT`, and
-`submitTransactionWithPAT`. Client methods include `init`, `close`,
-`submitTransaction`, `getWorkstream`, `getWorkstreamInteractions`,
+Package-root exports include `OperonClient`, `createConfig`, the source-code
+lookup helpers, and interaction constants. Client methods include `init`,
+`close`, `submitTransaction`, `getWorkstream`, `getWorkstreamInteractions`,
 `getWorkstreamParticipants`, `generateSignatureHeadersFromString`, and
 `validateSignatureHeadersFromString`.
 

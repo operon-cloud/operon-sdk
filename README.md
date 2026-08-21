@@ -16,6 +16,9 @@ All SDKs implement the coordinated `1.5.0` contract.
 | .NET | `Operon.Sdk` | `dotnet add package Operon.Sdk --version 1.5.0` |
 | Rust | `operon-sdk` | Cargo version `1.5.0` |
 
+These public guides are for server-side external M2M integrations using
+Operon-issued client credentials.
+
 Language guides:
 
 - [Go](go/README.md)

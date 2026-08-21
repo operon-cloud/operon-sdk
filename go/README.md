@@ -1,7 +1,7 @@
 # Operon Go SDK
 
 The Go SDK submits signed Operon transactions and provides Workstream, signature,
-session, PAT, and DID utilities.
+and DID utilities.
 
 ## Installation
 
@@ -83,46 +83,11 @@ func run(ctx context.Context) error {
 }
 ```
 
-## Authentication alternatives
+## Authentication
 
-### Injected token provider
-
-Use an injected provider when your application already owns short-lived PAT
-acquisition. This provider delegates acquisition to its owning component and
-returns the resulting token metadata to the SDK:
-
-```go
-type ServiceTokenProvider struct {
-	Acquire func(context.Context) (operon.Token, error)
-}
-
-func (p ServiceTokenProvider) Token(ctx context.Context) (operon.Token, error) {
-	return p.Acquire(ctx)
-}
-
-client, err := operon.NewClient(operon.Config{
-	TokenProvider: ServiceTokenProvider{Acquire: tokenService.AcquireOperonToken},
-})
-```
-
-The provider owns token storage, reuse, expiry, and refresh; it can expose
-`ForceRefresh(context.Context) (operon.Token, error)` when a heartbeat needs a
-forced renewal. Do not mix `TokenProvider` with client ID, client secret, token
-URL, scope, or audience settings. For `SubmitTransaction`, the SDK obtains one
-operation token and reuses it for managed signing and creation rather than asking
-the provider for another token between those requests.
-
-### Personal access token (PAT)
-
-Use the PAT helpers when the caller, rather than an SDK `Client`, owns the PAT:
-
-```go
-pat := os.Getenv("OPERON_PAT")
-workstream, err := operon.FetchWorkstream(ctx, operon.WorkstreamDataConfig{}, pat)
-```
-
-The caller owns PAT storage, lifetime, and refresh. See [Submit using PAT
-helpers](#submit-using-pat-helpers) for the full standalone recipe.
+External integrations use Operon-issued client credentials. The SDK exchanges
+them for short-lived access tokens and manages renewal. Store credentials in a
+server-side secret manager; never embed them in browser or mobile code.
 
 ## Cookbook
 
@@ -245,109 +210,6 @@ The SDK hashes the payload locally before validation, then sends the raw payload
 bytes to the Operon verification endpoint; neither method submits a transaction.
 The empty algorithm argument selects the client's configured signing algorithm.
 
-### Validate a session and configure heartbeat
-
-Use explicit validation for a caller-owned PAT, and heartbeat for a long-lived
-SDK client that should keep its authenticated session alive.
-
-```go
-session, err := operon.ValidateSession(ctx, operon.SessionValidationConfig{}, os.Getenv("OPERON_PAT"))
-if err != nil {
-	return err
-}
-fmt.Println(session.WorkstreamID)
-
-heartbeatClient, err := operon.NewClient(operon.Config{
-	ClientID:                 os.Getenv("OPERON_CLIENT_ID"),
-	ClientSecret:             os.Getenv("OPERON_CLIENT_SECRET"),
-	SessionHeartbeatInterval: 30 * time.Second,
-})
-if err != nil {
-	return err
-}
-defer heartbeatClient.Close()
-if err := heartbeatClient.Init(ctx); err != nil {
-	return err
-}
-```
-
-`ValidateSession` validates a supplied PAT once, whereas heartbeat is a
-background client behavior started by `Init`; `Close` stops optional background
-heartbeat work. Keep their lifecycles distinct.
-
-### Submit using PAT helpers
-
-Use this standalone flow when the caller owns a PAT and must sign and submit
-without constructing an SDK `Client`.
-
-```go
-pat := os.Getenv("OPERON_PAT")
-workstream, err := operon.FetchWorkstream(ctx, operon.WorkstreamDataConfig{}, pat)
-if err != nil {
-	return err
-}
-state := workstream.FindStateBySourceCode("READY_FOR_REVIEW")
-if state == nil {
-	return errors.New("state mapping not configured")
-}
-
-catalog, err := operon.FetchWorkstreamInteractions(ctx, operon.WorkstreamDataConfig{}, pat)
-if err != nil {
-	return err
-}
-configuredInteraction := catalog.FindInteractionBySourceCode("CLAIM_REVIEWED")
-if configuredInteraction == nil {
-	return errors.New("interaction mapping not configured")
-}
-
-participants, err := operon.FetchWorkstreamParticipants(ctx, operon.WorkstreamDataConfig{}, pat)
-if err != nil {
-	return err
-}
-if participants.HasMore {
-	return errors.New("participant catalog is incomplete; cannot resolve interaction target DID")
-}
-targetDID := ""
-for _, participant := range participants.Participants {
-	if participant.ID == configuredInteraction.TargetParticipantID {
-		targetDID = participant.DID
-		break
-	}
-}
-if strings.TrimSpace(targetDID) == "" {
-	return errors.New("interaction target DID not configured")
-}
-
-payload := []byte(`{"caseId":"case-123"}`)
-digest := sha256.Sum256(payload)
-payloadHash := base64.RawURLEncoding.EncodeToString(digest[:])
-signature, err := operon.SignHashWithPAT(ctx, operon.ClientAPIConfig{}, pat, payloadHash, operon.AlgorithmEd25519)
-if err != nil {
-	return err
-}
-
-activeSeconds := 37
-transaction, err := operon.SubmitTransactionWithPAT(ctx, operon.ClientAPIConfig{}, pat, operon.TransactionRequest{
-	CorrelationID:     "case-123",
-	InteractionID:     configuredInteraction.ID,
-	TargetDID:         targetDID,
-	StateID:           state.ID,
-	StateLabel:        state.Name,
-	ActiveTimeSeconds: &activeSeconds,
-	Signature:         signature,
-	Payload:           payload,
-})
-if err != nil {
-	return err
-}
-fmt.Println(transaction.ID)
-```
-
-This resolves current configuration, creates an unpadded base64url SHA-256 hash,
-signs it with the PAT, and submits the signed transaction. The target DID is
-required for submission, so resolve it from the interaction's target participant
-instead of inventing one.
-
 ## Lookup and submission behavior
 
 `FindStateBySourceCode` and `FindInteractionBySourceCode` trim the input and
@@ -356,9 +218,8 @@ first catalog match.
 Blank or unknown codes return `nil`. Lookup does not filter by status: active,
 inactive, archived, missing, and future status values remain discoverable.
 
-Under the current Client API contract, `GetWorkstreamInteractions` and
-`FetchWorkstreamInteractions` return the complete interaction catalog at fetch
-time with `HasMore` set to `false`.
+Under the current Client API contract, `GetWorkstreamInteractions` returns the
+complete interaction catalog at fetch time with `HasMore` set to `false`.
 
 Source codes are discovery metadata and are not serialized in transaction JSON:
 only resolved IDs are submitted. A successful lookup can still fail server-side
@@ -377,10 +238,6 @@ endpoint after its local hash check. `ActiveTimeSeconds` is nonnegative.
   `GetWorkstreamParticipants`, and `SubmitTransaction` are the main client APIs.
 - `GenerateSignatureHeaders` and `ValidateSignatureHeaders` create and verify
   Operon signature headers.
-- `ValidateSession` validates a PAT; `SessionHeartbeatInterval` enables managed
-  client heartbeat after `Init`.
-- `FetchWorkstream`, `FetchWorkstreamInteractions`, `FetchWorkstreamParticipants`,
-  `SignHashWithPAT`, and `SubmitTransactionWithPAT` are caller-owned PAT helpers.
 - The Go `dids` package provides `Resolve` for DID documents and `VerifyJWS` for
   JWS verification, with `WithBaseURL`, `WithHTTPClient`, and `WithUserAgent`
   options.

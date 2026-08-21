@@ -1,15 +1,14 @@
 # Operon Rust SDK
 
-Rust 1.75+ client for Operon transaction, Workstream, signature, and session APIs.
+Rust 1.75+ client for Operon transaction, Workstream, and signature APIs.
 
 ## Installation
 
-Add the SDK, its token-provider macro dependency, and Tokio for the runnable quickstart:
+Add the SDK and Tokio for the runnable quickstart:
 
 ```toml
 [dependencies]
 operon-sdk = "1.5.0"
-async-trait = "0.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -65,66 +64,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
 Passing `None` to the Workstream and catalog methods uses the authenticated
 token's Workstream context; `Some(workstream_id)` is an explicit override. The
 single client remains alive from initialization through submission. The result
-block preserves any SDK error until after `close().await` has stopped heartbeat
-work and cleared provider state. Rust `close` returns `()`, so there is no
-separate cleanup error to overwrite the operation result.
+block preserves any SDK error until after `close().await` completes cleanup.
+Rust `close` returns `()`, so there is no separate cleanup error to overwrite
+the operation result.
 
-## Authentication alternatives
+## Authentication
 
-### Injected token provider
-
-Use an injected provider when your application already acquires scoped access tokens:
-
-```rust,ignore
-use std::sync::Arc;
-
-use async_trait::async_trait;
-use operon_sdk::{AccessToken, OperonClient, OperonConfig, OperonError, TokenProvider};
-
-struct ServiceTokenProvider;
-
-#[async_trait]
-impl TokenProvider for ServiceTokenProvider {
-    async fn token(&self) -> Result<AccessToken, OperonError> {
-        token_service::get_scoped_token().await
-    }
-
-    async fn force_refresh(&self) -> Result<AccessToken, OperonError> {
-        token_service::refresh_scoped_token().await
-    }
-}
-
-let config = OperonConfig::builder()
-    .token_provider(Arc::new(ServiceTokenProvider))
-    .build()?;
-let client = OperonClient::new(config)?;
-```
-
-`token_service` represents the application's token source. The caller owns
-token acquisition, caching, and refresh while the SDK uses each returned token
-for the same operations as the quickstart. `force_refresh` is optional.
-Provider mode cannot include client ID, client secret, token URL, scope, or
-audience settings.
-
-### Personal access token (PAT)
-
-Use a caller-owned PAT with standalone helpers to fetch Workstream metadata and
-catalogs without constructing an `OperonClient`:
-
-```rust,ignore
-use operon_sdk::{fetch_workstream, WorkstreamDataConfig};
-
-let pat = std::env::var("OPERON_PAT")?;
-let workstream = fetch_workstream(&WorkstreamDataConfig::default(), &pat, None).await?;
-```
-
-Treat a PAT as a secret, scope it narrowly, and rotate it before its configured
-lifetime expires. A long-lived PAT is not required for production
-authentication. The complete PAT signing and submission recipe appears below.
+External integrations use Operon-issued client credentials. The SDK exchanges
+them for short-lived access tokens and manages renewal. Store credentials in a
+server-side secret manager; never embed them in browser or mobile code.
 
 ## Cookbook
 
-These recipes assume an initialized `client` unless they explicitly use standalone PAT helpers.
+These recipes assume an initialized `client`.
 
 ### Refresh catalogs and resolve source codes
 
@@ -222,118 +174,6 @@ the payload bytes and signature headers. The bytes must remain identical
 because whitespace or serialization changes the hash; neither operation
 submits a transaction.
 
-### Validate a session and configure heartbeat
-
-Use PAT session validation independently from heartbeat configuration for a long-lived client.
-
-```rust,ignore
-use std::time::Duration;
-
-use operon_sdk::{validate_session, OperonClient, OperonConfig, SessionValidationConfig};
-
-let session = validate_session(
-    &SessionValidationConfig::default(),
-    &std::env::var("OPERON_PAT")?,
-)
-.await?;
-println!("{:?}", session.participant_did);
-
-let heartbeat_config = OperonConfig::builder()
-    .client_id(std::env::var("OPERON_CLIENT_ID")?)
-    .client_secret(std::env::var("OPERON_CLIENT_SECRET")?)
-    .session_heartbeat_interval(Duration::from_secs(30))
-    .build()?;
-let heartbeat_client = OperonClient::new(heartbeat_config)?;
-let heartbeat_result = heartbeat_client.init().await;
-heartbeat_client.close().await;
-heartbeat_result?;
-```
-
-`validate_session` checks the supplied PAT once. A positive heartbeat interval
-starts background upkeep during `init`; `close` stops that work even when
-initialization returns an SDK error. Because `close` has no error return, the
-original initialization result remains authoritative.
-
-### Submit using PAT helpers
-
-Use this standalone flow when a caller-owned PAT authenticates signing and submission without constructing an `OperonClient`.
-
-```rust,ignore
-use operon_sdk::models::{hash_bytes, TransactionRequest, ALGORITHM_EDDSA};
-use operon_sdk::{
-    fetch_workstream, fetch_workstream_interactions, fetch_workstream_participants,
-    sign_hash_with_pat, submit_transaction_with_pat, ClientApiConfig, OperonError,
-    WorkstreamDataConfig,
-};
-
-let pat = std::env::var("OPERON_PAT")?;
-let data_config = WorkstreamDataConfig::default();
-
-let workstream = fetch_workstream(&data_config, &pat, None).await?;
-let state = workstream
-    .find_state_by_source_code("READY_FOR_REVIEW")
-    .ok_or_else(|| OperonError::validation("state mapping not configured"))?;
-
-let catalog = fetch_workstream_interactions(&data_config, &pat, None).await?;
-let interaction = catalog
-    .find_interaction_by_source_code("CLAIM_REVIEWED")
-    .ok_or_else(|| OperonError::validation("interaction mapping not configured"))?;
-
-let participants = fetch_workstream_participants(&data_config, &pat, None).await?;
-if participants.has_more {
-    return Err(OperonError::validation(
-        "participant catalog is incomplete; cannot resolve interaction target DID",
-    )
-    .into());
-}
-let target_participant_id = interaction
-    .target_participant_id
-    .as_deref()
-    .map(str::trim)
-    .filter(|id| !id.is_empty())
-    .ok_or_else(|| {
-        OperonError::validation("interaction target participant is not configured")
-    })?;
-let target_did = participants
-    .participants
-    .iter()
-    .find(|participant| participant.id == target_participant_id)
-    .map(|participant| participant.did.trim())
-    .filter(|did| !did.is_empty())
-    .ok_or_else(|| {
-        OperonError::validation("interaction target participant DID is not configured")
-    })?
-    .to_string();
-
-let payload = br#"{"caseId":"case-123"}"#;
-let payload_hash = hash_bytes(payload);
-let signature = sign_hash_with_pat(
-    &ClientApiConfig::default(),
-    &pat,
-    &payload_hash,
-    ALGORITHM_EDDSA,
-)
-.await?;
-
-let request = TransactionRequest::new("case-123", interaction.id.clone())?
-    .with_target_did(target_did)
-    .with_state_id(state.id.clone())
-    .with_state_label(state.name.clone())
-    .with_active_time_seconds(37)
-    .with_payload_bytes(payload)
-    .with_signature(signature);
-
-let transaction =
-    submit_transaction_with_pat(&ClientApiConfig::default(), &pat, request).await?;
-println!("{}", transaction.id);
-```
-
-The PAT supplies omitted Workstream context and source DID. A public
-`WorkstreamInteraction` exposes `target_participant_id`, not `target_did`, so
-the recipe refuses an incomplete participant catalog before participant lookup
-and maps the target participant ID to a returned DID. It then signs and submits
-the locally computed, unpadded base64url SHA-256 payload hash.
-
 ## Lookup and submission behavior
 
 `find_state_by_source_code` and `find_interaction_by_source_code` trim the input
@@ -367,11 +207,6 @@ non-negative.
   discovery metadata to platform IDs.
 - `generate_signature_headers` and `validate_signature_headers` create and
   verify Operon signature headers over bytes.
-- `validate_session` validates a PAT; `session_heartbeat_interval` configures
-  managed heartbeat after client initialization.
-- `fetch_workstream`, `fetch_workstream_interactions`,
-  `fetch_workstream_participants`, `models::hash_bytes`, `sign_hash_with_pat`,
-  and `submit_transaction_with_pat` support standalone caller-owned PAT flows.
 
 ## Development and packaging
 
