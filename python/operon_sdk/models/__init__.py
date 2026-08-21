@@ -391,6 +391,7 @@ class WorkstreamInteraction(BaseModel):
     name: str = ""
     description: str = ""
     status: str = ""
+    source_code: str = Field(default="", alias="sourceCode")
     source_participant_id: str = Field(default="", alias="sourceParticipantId")
     target_participant_id: str = Field(default="", alias="targetParticipantId")
     workstreams: List[str] = Field(default_factory=list)
@@ -416,6 +417,16 @@ class WorkstreamInteractionsResponse(BaseModel):
     has_more: bool = Field(default=False, alias="hasMore")
 
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    def find_interaction_by_source_code(self, source_code: str) -> Optional[WorkstreamInteraction]:
+        normalized_source_code = source_code.strip().casefold()
+        if not normalized_source_code:
+            return None
+
+        for interaction in self.interactions:
+            if interaction.source_code.strip().casefold() == normalized_source_code:
+                return interaction
+        return None
 
 
 class WorkstreamParticipant(BaseModel):

@@ -118,6 +118,7 @@ async def test_submit_transaction_with_pat_omits_defaults_and_includes_zero_acti
             assert body["activeTimeSeconds"] == 0
             assert "payloadData" not in body
             omitted = {
+                "interactionSourceCode",
                 "roiClassification",
                 "roiCost",
                 "roiTime",
@@ -186,6 +187,7 @@ async def test_submit_transaction_with_pat_forwards_state_without_source_fields(
             assert body["state"] == "review"
             assert body["stateId"] == "state-2"
             assert body["stateLabel"] == "In Review"
+            assert "interactionSourceCode" not in body
             assert "sourceCode" not in body
             assert "sourceResourceType" not in body
             assert "sourceResourceId" not in body
@@ -269,7 +271,13 @@ async def test_fetch_workstream_interactions_with_override() -> None:
         mock.get("/api/v1/workstreams/wstr-override/interactions").return_value = Response(
             200,
             json={
-                "interactions": [{"id": "int-1", "workstreamId": "wstr-override"}],
+                "interactions": [
+                    {
+                        "id": "int-1",
+                        "workstreamId": "wstr-override",
+                        "sourceCode": "PAT-REVIEW",
+                    }
+                ],
                 "totalCount": 1,
                 "page": 1,
                 "pageSize": 1000,
@@ -285,6 +293,10 @@ async def test_fetch_workstream_interactions_with_override() -> None:
 
     assert len(response.interactions) == 1
     assert response.interactions[0].id == "int-1"
+    assert response.interactions[0].source_code == "PAT-REVIEW"
+    interaction = response.find_interaction_by_source_code("pat-review")
+    assert interaction is not None
+    assert interaction.id == "int-1"
 
 
 @pytest.mark.asyncio

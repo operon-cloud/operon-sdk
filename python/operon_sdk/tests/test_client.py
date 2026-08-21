@@ -344,6 +344,7 @@ async def test_submit_transaction_uses_one_operation_token_and_omits_defaults() 
             assert body["payloadHash"] == expected_hash
             assert "payloadData" not in body
             omitted = {
+                "interactionSourceCode",
                 "roiClassification",
                 "roiCost",
                 "roiTime",
@@ -680,7 +681,13 @@ async def test_get_workstream_interactions_uses_token_workstream() -> None:
         mock.get("/api/v1/workstreams/wstr-abc/interactions").return_value = Response(
             200,
             json={
-                "interactions": [{"id": "int-1", "workstreamId": "wstr-abc"}],
+                "interactions": [
+                    {
+                        "id": "int-1",
+                        "workstreamId": "wstr-abc",
+                        "sourceCode": "CLAIM-REVIEW",
+                    }
+                ],
                 "totalCount": 1,
                 "page": 1,
                 "pageSize": 1000,
@@ -691,6 +698,10 @@ async def test_get_workstream_interactions_uses_token_workstream() -> None:
         response = await client.get_workstream_interactions()
         assert len(response.interactions) == 1
         assert response.interactions[0].id == "int-1"
+        assert response.interactions[0].source_code == "CLAIM-REVIEW"
+        interaction = response.find_interaction_by_source_code("claim-review")
+        assert interaction is not None
+        assert interaction.id == "int-1"
 
 
 @pytest.mark.asyncio
