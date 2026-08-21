@@ -348,6 +348,7 @@ async function fetchWorkstreamDataset(
         name: asString(item.name),
         description: asString(item.description),
         status: asString(item.status),
+        sourceCode: asString(item.sourceCode),
         sourceParticipantId: asString(item.sourceParticipantId),
         targetParticipantId: asString(item.targetParticipantId),
         workstreams: asStringArray(item.workstreams),

@@ -6,6 +6,7 @@ import type { TokenProvider } from '../src/auth/provider.js';
 import { OperonClient } from '../src/client.js';
 import { createConfig } from '../src/config.js';
 import { ApiError, ValidationError } from '../src/errors.js';
+import { findWorkstreamInteractionBySourceCode } from '../src/index.js';
 import {
   HEADER_OPERON_DID,
   HEADER_OPERON_PAYLOAD_HASH,
@@ -259,6 +260,7 @@ describe('OperonClient', () => {
     );
     expect(transactionBody).not.toHaveProperty('payloadData');
     expect(transactionBody).not.toHaveProperty('sourceCode');
+    expect(transactionBody).not.toHaveProperty('interactionSourceCode');
     expect(transactionBody).not.toHaveProperty('sourceResourceType');
     expect(transactionBody).not.toHaveProperty('sourceResourceId');
     expect(transactionBody).not.toHaveProperty('roiClassification');
@@ -613,7 +615,9 @@ describe('OperonClient', () => {
       }
       if (url === `${BASE_URL}/v1/workstreams/wstr-abc/interactions`) {
         return buildResponse({
-          interactions: [{ id: 'int-1', workstreamId: 'wstr-abc' }],
+          interactions: [
+            { id: 'int-1', workstreamId: 'wstr-abc', sourceCode: ' CLIENT-REVIEW ' }
+          ],
           totalCount: 1,
           page: 1,
           pageSize: 1000,
@@ -636,6 +640,8 @@ describe('OperonClient', () => {
     const response = await client.getWorkstreamInteractions();
     expect(response.interactions).toHaveLength(1);
     expect(response.interactions[0].id).toBe('int-1');
+    expect(response.interactions[0].sourceCode).toBe('CLIENT-REVIEW');
+    expect(findWorkstreamInteractionBySourceCode(response, 'client-review')?.id).toBe('int-1');
   });
 
   test('binds concurrent workstream-scoped requests to each returned token', async () => {

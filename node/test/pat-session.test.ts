@@ -5,6 +5,7 @@ import { describe, expect, test, vi } from 'vitest';
 import {
   fetchWorkstream,
   fetchWorkstreamInteractions,
+  findWorkstreamInteractionBySourceCode,
   signHashWithPAT,
   submitTransactionWithPAT,
   validateSignatureWithPAT,
@@ -76,6 +77,7 @@ describe('PAT and Session helpers', () => {
         expect(body.payloadHash).toBe(createHash('sha256').update(payload).digest('base64url'));
         expect(body).not.toHaveProperty('payloadData');
         expect(body).not.toHaveProperty('sourceCode');
+        expect(body).not.toHaveProperty('interactionSourceCode');
         expect(body).not.toHaveProperty('sourceResourceType');
         expect(body).not.toHaveProperty('sourceResourceId');
         expect(body).not.toHaveProperty('roiClassification');
@@ -127,7 +129,9 @@ describe('PAT and Session helpers', () => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       if (url === `${BASE_URL}/v1/workstreams/wstr-override/interactions`) {
         return buildResponse({
-          interactions: [{ id: 'int-1', workstreamId: 'wstr-override' }],
+          interactions: [
+            { id: 'int-1', workstreamId: 'wstr-override', sourceCode: ' PAT-REVIEW ' }
+          ],
           totalCount: 1,
           page: 1,
           pageSize: 1000,
@@ -145,6 +149,8 @@ describe('PAT and Session helpers', () => {
 
     expect(response.interactions).toHaveLength(1);
     expect(response.interactions[0].id).toBe('int-1');
+    expect(response.interactions[0].sourceCode).toBe('PAT-REVIEW');
+    expect(findWorkstreamInteractionBySourceCode(response, 'pat-review')?.id).toBe('int-1');
   });
 
   test('fetchWorkstream retains the full state catalog', async () => {

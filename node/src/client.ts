@@ -857,6 +857,7 @@ function deserializeWorkstreamInteraction(payload: Record<string, unknown>): Wor
     name: asString(payload.name),
     description: asString(payload.description),
     status: asString(payload.status),
+    sourceCode: asString(payload.sourceCode),
     sourceParticipantId: asString(payload.sourceParticipantId),
     targetParticipantId: asString(payload.targetParticipantId),
     workstreams: asStringArray(payload.workstreams),

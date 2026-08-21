@@ -242,6 +242,7 @@ export interface WorkstreamInteraction {
   name?: string;
   description?: string;
   status?: string;
+  sourceCode?: string;
   sourceParticipantId?: string;
   targetParticipantId?: string;
   workstreams?: string[];

@@ -38,7 +38,8 @@ export {
   defaultWorkstreamState,
   findWorkstreamState,
   findWorkstreamStateByName,
-  findWorkstreamStateBySourceCode
+  findWorkstreamStateBySourceCode,
+  findWorkstreamInteractionBySourceCode
 } from './workstreams.js';
 export type {
   AccessToken,

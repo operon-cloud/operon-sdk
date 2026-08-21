@@ -1,4 +1,9 @@
-import type { Workstream, WorkstreamState } from './types.js';
+import type {
+  Workstream,
+  WorkstreamInteraction,
+  WorkstreamInteractionsResponse,
+  WorkstreamState
+} from './types.js';
 
 export function decodeWorkstream(payload: Record<string, unknown>): Workstream {
   const states = Array.isArray(payload.states)
@@ -56,6 +61,16 @@ export function findWorkstreamStateBySourceCode(
   const needle = normalized(sourceCode);
   return needle
     ? workstream?.states?.find((state) => normalized(state.sourceCode) === needle)
+    : undefined;
+}
+
+export function findWorkstreamInteractionBySourceCode(
+  response: WorkstreamInteractionsResponse | undefined,
+  sourceCode: string
+): WorkstreamInteraction | undefined {
+  const needle = normalized(sourceCode);
+  return needle
+    ? response?.interactions.find((interaction) => normalized(interaction.sourceCode) === needle)
     : undefined;
 }
 
