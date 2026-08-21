@@ -60,6 +60,7 @@ def test_workstream_interactions_decode_source_code_and_find_first_normalized_ma
     assert response.interactions[0].source_code == ""
     assert response.interactions[1].source_code == "CLAIM-REVIEW"
     assert response.interactions[7].source_code == "  SPACE-CODE  "
+    before = response.model_dump()
     for source_code, interaction_id in [
         (" claim-review ", "active"),
         ("DUPLICATE", "inactive-first"),
@@ -71,6 +72,9 @@ def test_workstream_interactions_decode_source_code_and_find_first_normalized_ma
         interaction = response.find_interaction_by_source_code(source_code)
         assert interaction is not None
         assert interaction.id == interaction_id
+        if source_code == "DUPLICATE":
+            assert interaction is response.interactions[2]
+    assert response.model_dump() == before
 
 
 def test_workstream_interaction_source_code_lookup_rejects_blank_and_does_not_mutate() -> None:
