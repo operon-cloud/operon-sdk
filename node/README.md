@@ -273,4 +273,4 @@ npm pack --dry-run
 `npm pack --dry-run` shows the package contents without publishing; none of
 these commands publishes a package.
 
-Licensed under Apache-2.0.
+Licensed under MIT.

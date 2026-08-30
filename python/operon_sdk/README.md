@@ -267,4 +267,4 @@ mypy .
 The package is released as `operon-sdk==1.5.0`. These commands install and
 verify the local package; they do not publish it.
 
-Licensed under Apache-2.0.
+Licensed under MIT.

@@ -301,4 +301,4 @@ The `release` Maven profile attaches source and Javadoc jars, signs artifacts,
 and publishes through the Central Portal. It is not active during ordinary
 test or package commands and requires release-environment credentials.
 
-Licensed under Apache-2.0.
+Licensed under MIT.

@@ -259,4 +259,4 @@ DOTNET_ROLL_FORWARD=Major dotnet pack dotnet/Operon.Sdk/Operon.Sdk.csproj --conf
 
 The pack command builds the NuGet package without publishing it.
 
-Licensed under Apache-2.0.
+Licensed under MIT.

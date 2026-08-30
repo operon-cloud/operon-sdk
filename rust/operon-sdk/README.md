@@ -273,4 +273,4 @@ cargo package --locked
 The crate is released as `operon-sdk = "1.5.0"`. `cargo package` builds a local
 package archive for inspection; it does not publish the crate.
 
-Licensed under Apache-2.0.
+Licensed under MIT.

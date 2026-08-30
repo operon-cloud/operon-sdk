@@ -305,4 +305,4 @@ go vet ./...
 ```
 
 The module is released as `github.com/operon-cloud/operon-sdk/go` and is
-licensed under Apache-2.0.
+licensed under MIT.

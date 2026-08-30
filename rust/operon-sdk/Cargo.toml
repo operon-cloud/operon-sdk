@@ -2,7 +2,7 @@
 name = "operon-sdk"
 version = "1.5.0"
 edition = "2021"
-license = "Apache-2.0"
+license = "MIT"
 authors = ["Operon Cloud <support@operon.cloud>"]
 description = "Official Operon SDK for Rust applications"
 repository = "https://github.com/operon-cloud/operon-sdk"
