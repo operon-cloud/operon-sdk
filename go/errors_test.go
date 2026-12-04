@@ -21,6 +21,20 @@ func TestDecodeAPIErrorJSON(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, err.StatusCode)
 	require.Equal(t, "INVALID", err.Code)
 	require.Equal(t, "invalid request", err.Message)
+	require.Empty(t, err.RequestID)
+}
+
+func TestDecodeAPIErrorIgnoresNonStringRequestID(t *testing.T) {
+	resp := &http.Response{
+		StatusCode: http.StatusBadRequest,
+		Status:     "400 Bad Request",
+		Body:       io.NopCloser(strings.NewReader(`{"code":"INVALID","message":"invalid request","request_id":123}`)),
+	}
+
+	err, decodeErr := decodeAPIError(resp)
+	require.NoError(t, decodeErr)
+	require.Equal(t, "operon: invalid request (INVALID)", err.Error())
+	require.Empty(t, err.RequestID)
 }
 
 func TestDecodeAPIErrorEmptyBody(t *testing.T) {

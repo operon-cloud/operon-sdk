@@ -2,6 +2,18 @@
 
 All notable SDK changes are documented in this file.
 
+## Go v1.5.0 - 2026-12-04
+
+- Added `SubmitMovement`, `SubmitAssignment`, and `SubmitDecision` for
+  Workstream Observations on the existing authenticated client.
+- Added `GetObservationConfiguration` for capture settings and source
+  vocabulary, and `GetObservationReceipt` for publication status.
+- Exposed the server request ID through `APIError.RequestID` when the response
+  includes `request_id`. Callers using positional `APIError` struct literals
+  must supply the new field or use keyed literals.
+- Observation methods require an Operon environment with the Client API
+  Observation endpoints deployed.
+
 ## v1.5.0 - 2026-08-21
 
 ### All SDKs

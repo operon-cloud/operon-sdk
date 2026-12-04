@@ -12,6 +12,7 @@ type APIError struct {
 	StatusCode int    `json:"-"`
 	Code       string `json:"code"`
 	Message    string `json:"message"`
+	RequestID  string `json:"request_id,omitempty"`
 }
 
 // Error satisfies the error interface so callers can surface platform failures directly.
@@ -38,9 +39,17 @@ func Decode(resp *http.Response) (*APIError, error) {
 		return apiErr, nil
 	}
 
-	if err := json.Unmarshal(body, apiErr); err != nil {
+	payload := struct {
+		*APIError
+		RequestID json.RawMessage `json:"request_id"`
+	}{APIError: apiErr}
+	if err := json.Unmarshal(body, &payload); err != nil {
 		apiErr.Message = string(body)
 		return apiErr, nil
+	}
+	if len(payload.RequestID) != 0 {
+		// Older or malformed metadata must not hide the platform error message.
+		_ = json.Unmarshal(payload.RequestID, &apiErr.RequestID)
 	}
 
 	if apiErr.Message == "" {

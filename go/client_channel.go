@@ -248,13 +248,17 @@ func fetchWorkstreamDataset(ctx context.Context, cfg WorkstreamDataConfig, pat s
 }
 
 func (c *Client) resolveWorkstreamID(override ...string) (string, error) {
+	return resolveWorkstreamIDWithDefault(c.cachedWorkstreamID(), override...)
+}
+
+func resolveWorkstreamIDWithDefault(tokenWorkstreamID string, override ...string) (string, error) {
 	for _, candidate := range override {
 		if trimmed := strings.TrimSpace(candidate); trimmed != "" {
 			return trimmed, nil
 		}
 	}
 
-	if workstream := strings.TrimSpace(c.cachedWorkstreamID()); workstream != "" {
+	if workstream := strings.TrimSpace(tokenWorkstreamID); workstream != "" {
 		return workstream, nil
 	}
 

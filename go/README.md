@@ -295,6 +295,66 @@ endpoint after its local hash check. `ActiveTimeSeconds` is nonnegative.
   JWS verification, with `WithBaseURL`, `WithHTTPClient`, and `WithUserAgent`
   options.
 
+### Record work in an Observation Workstream
+
+Observation methods are available starting with Go SDK v1.5.0. They require
+an Operon environment with the Client API Observation endpoints deployed.
+
+In Console, open **M2M Clients** and configure a **Workstream** client bound
+to the customer, workspace, and Workstream that will receive the events.
+Enable **Observations** under **Allowed APIs**. A Participant is optional for
+this credential. Enable **Transactions** as well if the integration also
+submits signed transactions. Credentials without explicit grants are
+Transactions-only. After changing grants, create a new SDK client with the
+same credentials to obtain a fresh token.
+
+Use `NewClient` with the Workstream client ID and secret. The defaults use the
+PROD hosts. For DEV, set `BaseURL` to `https://api.dev.operon.cloud/client-api`
+and `TokenURL` to `https://auth.dev.operon.cloud/oauth2/token`. The SDK takes
+the Workstream ID from the token by default. The Workstream must be in
+Observation mode and have capture enabled for the event being submitted.
+
+Use `GetObservationConfiguration` for capture flags and source vocabulary.
+Send a `SourceCode` where available or a `SourceName` for a value without a
+code. Reuse the source case ID across `SubmitMovement`, `SubmitAssignment`,
+and `SubmitDecision`. Keep each event's stable source event ID and original
+time with timezone. Use a nil `ActiveTimeSeconds` for unmeasured duration and
+a pointer to zero for a measured zero.
+
+```go
+config, err := client.GetObservationConfiguration(ctx)
+if err != nil {
+    return err
+}
+if config.Capabilities.Movements {
+    receipt, err := client.SubmitMovement(ctx, operon.MovementRequest{
+        ObservationEvent: operon.ObservationEvent{
+            SourceEventID: "event-845", CaseCorrelationID: "case-123",
+            OccurredAt: time.Date(2026, 12, 1, 14, 9, 0, 0, time.UTC),
+        },
+        State: operon.ObservationSourceValue{SourceCode: "READY_FOR_REVIEW"},
+    })
+    if err != nil {
+        return err
+    }
+    current, err := client.GetObservationReceipt(ctx, receipt.ReceiptID)
+    if err != nil {
+        return err
+    }
+    fmt.Println(current.Status)
+}
+```
+
+`GetObservationReceipt` reports `accepted` while publication is pending,
+`published` once the event is available in the case history, and `failed`
+with a `FailureCode` for a terminal processing failure. The caller controls
+polling and retries. After a timeout or transient failure, resend the same
+event ID, case ID, timestamp, and payload using the same M2M client. Identical
+replays return the existing receipt. Changed evidence can return
+`OBSERVATION_CONFLICT` (409). A missing credential grant returns
+`API_CAPABILITY_REQUIRED` (403). Read the status, code, message, and optional
+`RequestID` from `*operon.APIError`.
+
 ## Development and packaging
 
 Run these commands from the `go/` directory:
