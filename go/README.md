@@ -324,9 +324,14 @@ receipt, err := client.SubmitFlatMovement(ctx, operon.FlatMovementRequest{
 })
 ```
 
-Use `SubmitFlatAssignment` to set or clear each ownership dimension, and
-`SubmitFlatDecision` to record a decision with an optional `SubjectSourceID`.
-Omit an assignment operation to keep the corresponding queue or assignee.
+Use `SubmitFlatAssignment` to set or clear the queue and assignee. Omit an
+operation to keep the corresponding queue or assignee.
+
+Use `SubmitFlatDecision` to record a decision. Set `ChildID` to the source
+system's ID for an item within the case, such as a service line. Leave it empty
+for a case-level decision. Select the decision type with `DecisionCode` or
+`DecisionTypeID`. Raw decision codes are accepted, and System is optional.
+
 Use a nil `ActiveTimeSeconds` when duration is unmeasured and a pointer to zero
 for a measured zero. Operon derives prior state and ownership from the
 case history.
@@ -335,12 +340,19 @@ Keep the original event correlation ID, case correlation ID, timestamp, and
 payload when retrying. `GetObservationReceipt` returns the submission's
 publication status. A failed receipt carries `FailureCode`.
 
+Finish pending submissions that use `subjectSourceId` before switching to
+`childId`. Renaming the field on replay changes the evidence digest and can
+return `409 OBSERVATION_CONFLICT`. Use `ChildID` after the environment completes
+its backend and BigQuery cutover. After cutover, the API rejects a request that
+includes `subjectSourceId` with `400 INVALID_OBSERVATION`.
+
 `ListObservationCases` returns up to ten recent cases. Use the platform Case ID
 with `GetObservationCase` and `GetObservationCaseHistory`. An exact lookup
 returns nil when the Case list is empty. The history method returns the Case
-detail with `StateHistory` in chronological order. The Case summary carries
-current queue and assignee Resource IDs, including an explicit clear where
-recorded.
+detail with `StateHistory` in chronological order. Read the Decision child ID
+from `DecisionMetadata.ChildID` when the source supplied one. The Case summary
+carries current queue and assignee Resource IDs, including an explicit clear
+where recorded.
 
 ### Record work with nested Observation requests
 

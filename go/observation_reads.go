@@ -79,7 +79,7 @@ type ObservationDecisionMetadata struct {
 	StateID                    string `json:"stateId"`
 	StateCode                  string `json:"stateCode"`
 	StateName                  string `json:"stateName"`
-	SubjectSourceID            string `json:"subjectSourceId"`
+	ChildID                    string `json:"childId"`
 	SourceSystem               string `json:"sourceSystem"`
 	EventCorrelationID         string `json:"eventCorrelationId"`
 	SourceEventID              string `json:"sourceEventId"`

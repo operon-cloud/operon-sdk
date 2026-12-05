@@ -80,16 +80,27 @@ func TestSubmitFlatObservationWireContract(t *testing.T) {
 		"decision": {
 			path: "/v1/workstreams/explicit%20ws/decisions",
 			body: `{"eventCorrelationId":"decision","caseCorrelationId":"case-1","occurredAt":"2026-12-04T09:05:09-08:00",
-				"decisionTypeId":"decision-1","decisionName":"Approved","subjectSourceId":"line-1",
+				"decisionTypeId":"decision-1","decisionName":"Approved","childId":"line-1",
 				"systemCode":"did:example:um","reasonCode":"CRITERIA_MET","activeTimeSeconds":9223372036854775807}`,
 			submit: func(ctx context.Context, client *operon.Client) (*operon.ObservationReceipt, error) {
 				decision := operon.FlatDecisionRequest{
 					FlatObservationEvent: event("decision"),
 					DecisionTypeID:       "decision-1", DecisionName: "Approved",
-					SystemCode: "did:example:um", ReasonCode: "CRITERIA_MET", SubjectSourceID: "line-1",
+					SystemCode: "did:example:um", ReasonCode: "CRITERIA_MET", ChildID: "line-1",
 				}
 				decision.ActiveTimeSeconds = &maxDuration
 				return client.SubmitFlatDecision(ctx, decision, "explicit ws")
+			},
+		},
+		"case-decision": {
+			path: "/v1/workstreams/ws%2Fflat/decisions",
+			body: `{"eventCorrelationId":"case-decision","caseCorrelationId":"case-1","occurredAt":"2026-12-04T09:05:09-08:00",
+				"decisionCode":"CUSTOM_UNMAPPED"}`,
+			submit: func(ctx context.Context, client *operon.Client) (*operon.ObservationReceipt, error) {
+				return client.SubmitFlatDecision(ctx, operon.FlatDecisionRequest{
+					FlatObservationEvent: event("case-decision"),
+					DecisionCode:         "CUSTOM_UNMAPPED",
+				})
 			},
 		},
 	}

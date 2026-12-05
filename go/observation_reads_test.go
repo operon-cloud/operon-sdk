@@ -28,8 +28,10 @@ func TestObservationReadContracts(t *testing.T) {
 		unknown = `{"id":"case-imported","lastActivityAt":"2026-12-02T17:05:09Z"}`
 		history = `{"case":{"caseId":"case+field &value=9# café","correlationId":"source-case","currentState":"In review",
 			"currentStateSource":{"id":"state-1","sourceCode":"REVIEW","sourceName":"Review"},
-			"currentStateSince":"2026-12-04T17:05:09Z","createdAt":"2026-12-04T17:05:09Z","lastTouchAt":"2026-12-04T17:06:23Z",
+			"currentStateSince":"2026-12-04T17:05:09Z","createdAt":"2026-12-03T17:05:09Z","lastTouchAt":"2026-12-04T17:06:23Z",
 			"stateHistory":[
+				{"eventId":"decision-older","type":"decision","timestamp":"2026-12-03T17:05:09Z","timelineKind":"touch",
+				 "decisionMetadata":{"decisionCode":"LEGACY_CODE","eventCorrelationId":"source-decision-older"}},
 				{"eventId":"movement-1","type":"movement","timestamp":"2026-12-04T17:05:09Z","timelineKind":"movement",
 				 "state":"In review","stateKey":"state-1","previousState":"Submitted","fromStateId":"state-0","toStateId":"state-1",
 				 "activeTimeSeconds":17},
@@ -40,7 +42,7 @@ func TestObservationReadContracts(t *testing.T) {
 				 "description":"Decision recorded","activeTimeSeconds":null,"decisionMetadata":{
 				    "decisionTypeId":"type-1","decisionCode":"APPROVED","decisionName":"Approved",
 				    "decisionReasonId":"reason-1","decisionReasonCode":"CRITERIA_MET","decisionReasonName":"Criteria met",
-				    "stateCode":"REVIEW","subjectSourceId":"service-line-1","eventCorrelationId":"source-decision-1"}}
+				    "stateCode":"REVIEW","childId":"service-line-1","eventCorrelationId":"source-decision-1"}}
 			]},"futureField":true}`
 	)
 	token := newTokenWithClaims(map[string]any{
@@ -127,8 +129,12 @@ func TestObservationReadContracts(t *testing.T) {
 	require.Equal(t, "source-case", detail.CorrelationID)
 	require.Equal(t, "In review", detail.CurrentState)
 	require.Equal(t, &operon.ObservationCaseStateSource{ID: "state-1", SourceCode: "REVIEW", SourceName: "Review"}, detail.CurrentStateSource)
-	require.Len(t, detail.StateHistory, 3)
-	movement, assignment, decision := detail.StateHistory[0], detail.StateHistory[1], detail.StateHistory[2]
+	require.Len(t, detail.StateHistory, 4)
+	historic, movement, assignment, decision := detail.StateHistory[0], detail.StateHistory[1], detail.StateHistory[2], detail.StateHistory[3]
+	require.Equal(t, operon.ObservationHistoryDecision, historic.Type)
+	require.NotNil(t, historic.DecisionMetadata)
+	require.Equal(t, "LEGACY_CODE", historic.DecisionMetadata.DecisionCode)
+	require.Empty(t, historic.DecisionMetadata.ChildID)
 	require.Equal(t, "movement-1", movement.EventID)
 	require.Equal(t, operon.ObservationHistoryMovement, movement.Type)
 	require.Equal(t, "Submitted", movement.PreviousState)
@@ -147,8 +153,9 @@ func TestObservationReadContracts(t *testing.T) {
 	require.Equal(t, "APPROVED", decision.DecisionMetadata.DecisionCode)
 	require.Equal(t, "type-1", decision.DecisionMetadata.DecisionTypeID)
 	require.Equal(t, "CRITERIA_MET", decision.DecisionMetadata.DecisionReasonCode)
-	require.Equal(t, "service-line-1", decision.DecisionMetadata.SubjectSourceID)
+	require.Equal(t, "service-line-1", decision.DecisionMetadata.ChildID)
 	require.Equal(t, "source-decision-1", decision.DecisionMetadata.EventCorrelationID)
+	require.True(t, historic.Timestamp.Before(movement.Timestamp))
 	require.True(t, movement.Timestamp.Before(assignment.Timestamp))
 	require.True(t, assignment.Timestamp.Before(decision.Timestamp))
 	require.Equal(t, int32(1), tokenCalls.Load())

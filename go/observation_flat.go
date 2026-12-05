@@ -41,18 +41,19 @@ type FlatAssignmentRequest struct {
 }
 
 // FlatDecisionRequest records a decision identified by DecisionCode or DecisionTypeID.
+// ChildID identifies an item within the case using the source system's ID.
 type FlatDecisionRequest struct {
 	FlatObservationEvent
-	DecisionCode    string `json:"decisionCode,omitempty"`
-	DecisionTypeID  string `json:"decisionTypeId,omitempty"`
-	DecisionName    string `json:"decisionName,omitempty"`
-	SystemCode      string `json:"systemCode,omitempty"`
-	SystemID        string `json:"systemId,omitempty"`
-	SystemName      string `json:"systemName,omitempty"`
-	ReasonCode      string `json:"reasonCode,omitempty"`
-	ReasonID        string `json:"reasonId,omitempty"`
-	ReasonName      string `json:"reasonName,omitempty"`
-	SubjectSourceID string `json:"subjectSourceId,omitempty"`
+	DecisionCode   string `json:"decisionCode,omitempty"`
+	DecisionTypeID string `json:"decisionTypeId,omitempty"`
+	DecisionName   string `json:"decisionName,omitempty"`
+	SystemCode     string `json:"systemCode,omitempty"`
+	SystemID       string `json:"systemId,omitempty"`
+	SystemName     string `json:"systemName,omitempty"`
+	ReasonCode     string `json:"reasonCode,omitempty"`
+	ReasonID       string `json:"reasonId,omitempty"`
+	ReasonName     string `json:"reasonName,omitempty"`
+	ChildID        string `json:"childId,omitempty"`
 }
 
 // SubmitFlatMovement records a movement in the credential's workstream by default.
@@ -65,7 +66,7 @@ func (c *Client) SubmitFlatAssignment(ctx context.Context, req FlatAssignmentReq
 	return observationRequest[ObservationReceipt](ctx, c, http.MethodPost, "assignments", req, workstreamID...)
 }
 
-// SubmitFlatDecision records a decision and optionally identifies its subject in the source system.
+// SubmitFlatDecision records a decision for a case or an item within it.
 func (c *Client) SubmitFlatDecision(ctx context.Context, req FlatDecisionRequest, workstreamID ...string) (*ObservationReceipt, error) {
 	return observationRequest[ObservationReceipt](ctx, c, http.MethodPost, "decisions", req, workstreamID...)
 }
