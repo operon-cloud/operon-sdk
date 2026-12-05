@@ -26,8 +26,9 @@ func TestObservationClientWithWorkstreamCredential(t *testing.T) {
 		acceptedAt = "2026-12-01T19:10:00Z"
 		config     = `{"workstreamId":"ws/12","operationMode":"observation",
 			"capabilities":{"movements":true,"assignments":true,"decisions":true,"risks":false,"slaTracking":true},
-			"states":[{"sourceCode":"REVIEW","sourceName":"Review","displayName":"In review","sourceSystem":"UM","status":"active"}],
-			"movementReasons":[],"decisionTypes":[],"decisionReasons":[]}`
+			"states":[{"id":"state-review","sourceCode":"REVIEW","sourceName":"Review","displayName":"In review","sourceSystem":"UM","status":"active"}],
+			"movementReasons":[],"decisionTypes":[],"decisionReasons":[],
+			"systems":[{"id":"participant-1","sourceCode":"did:operon:test","sourceName":"UM","displayName":"UM","status":"active"}]}`
 	)
 	receipt := func(id, event, status, failureCode string) string {
 		return fmt.Sprintf(`{"receiptId":%q,"sourceEventId":%q,"caseCorrelationId":"case-1","acceptedAt":%q,"status":%q,"failureCode":%q}`,
@@ -113,11 +114,14 @@ func TestObservationClientWithWorkstreamCredential(t *testing.T) {
 	require.Equal(t, "observation", cfg.OperationMode)
 	require.Equal(t, operon.ObservationCapabilities{Movements: true, Assignments: true, Decisions: true, SLATracking: true}, cfg.Capabilities)
 	require.Equal(t, []operon.ObservationCatalogEntry{
-		{SourceCode: "REVIEW", SourceName: "Review", DisplayName: "In review", SourceSystem: "UM", Status: "active"},
+		{ID: "state-review", SourceCode: "REVIEW", SourceName: "Review", DisplayName: "In review", SourceSystem: "UM", Status: "active"},
 	}, cfg.States)
 	require.Equal(t, []operon.ObservationCatalogEntry{}, cfg.MovementReasons)
 	require.Equal(t, []operon.ObservationCatalogEntry{}, cfg.DecisionTypes)
 	require.Equal(t, []operon.ObservationCatalogEntry{}, cfg.DecisionReasons)
+	require.Equal(t, []operon.ObservationCatalogEntry{
+		{ID: "participant-1", SourceCode: "did:operon:test", SourceName: "UM", DisplayName: "UM", Status: "active"},
+	}, cfg.Systems)
 
 	occurredAt, err := time.Parse(time.RFC3339, "2026-12-01T14:09:00-05:00")
 	require.NoError(t, err)

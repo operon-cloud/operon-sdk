@@ -68,6 +68,7 @@ type ObservationCapabilities struct {
 
 // ObservationCatalogEntry describes a source vocabulary value and its display label.
 type ObservationCatalogEntry struct {
+	ID           string `json:"id,omitempty"`
 	SourceCode   string `json:"sourceCode,omitempty"`
 	SourceName   string `json:"sourceName"`
 	DisplayName  string `json:"displayName"`
@@ -84,6 +85,7 @@ type ObservationConfiguration struct {
 	MovementReasons []ObservationCatalogEntry `json:"movementReasons"`
 	DecisionTypes   []ObservationCatalogEntry `json:"decisionTypes"`
 	DecisionReasons []ObservationCatalogEntry `json:"decisionReasons"`
+	Systems         []ObservationCatalogEntry `json:"systems"`
 }
 
 // AssignmentOperation determines whether the event sets or clears an assignee.

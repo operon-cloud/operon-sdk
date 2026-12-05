@@ -295,7 +295,54 @@ endpoint after its local hash check. `ActiveTimeSeconds` is nonnegative.
   JWS verification, with `WithBaseURL`, `WithHTTPClient`, and `WithUserAgent`
   options.
 
-### Record work in an Observation Workstream
+### Record work with flat Observation requests
+
+This source checkout adds flat Observation requests and Case reads. Use an
+Operon environment that has the flat Client API contract deployed.
+
+In Console, configure a Workstream M2M client with a source DID and the
+**Observations** grant. The API uses the DID to identify the integration that
+submitted the event. A Participant link is optional, and each request uses the
+normal OAuth bearer token. Create a new SDK client after changing the binding
+or grants to obtain a fresh token. A flat write with a missing source DID
+returns `403 SOURCE_DID_REQUIRED`.
+
+Fetch `GetObservationConfiguration` for capture settings and the state, reason,
+decision, and System catalogs. Prefer the source code when available. Use the
+catalog ID for an uncoded entry or when selecting a specific record. Use
+`ListObservationResources` to obtain the Workstream Resource IDs used for
+actors, queues, and assignees.
+
+```go
+receipt, err := client.SubmitFlatMovement(ctx, operon.FlatMovementRequest{
+    FlatObservationEvent: operon.FlatObservationEvent{
+        EventCorrelationID: "event-845",
+        CaseCorrelationID:  "case-123",
+        OccurredAt:        time.Date(2026, 12, 1, 14, 9, 0, 0, time.UTC),
+    },
+    StateCode: "READY_FOR_REVIEW",
+})
+```
+
+Use `SubmitFlatAssignment` to set or clear each ownership dimension, and
+`SubmitFlatDecision` to record a decision with an optional `SubjectSourceID`.
+Omit an assignment operation to keep the corresponding queue or assignee.
+Use a nil `ActiveTimeSeconds` when duration is unmeasured and a pointer to zero
+for a measured zero. Operon derives prior state and ownership from the
+case history.
+
+Keep the original event correlation ID, case correlation ID, timestamp, and
+payload when retrying. `GetObservationReceipt` returns the submission's
+publication status. A failed receipt carries `FailureCode`.
+
+`ListObservationCases` returns up to ten recent cases. Use the platform Case ID
+with `GetObservationCase` and `GetObservationCaseHistory`. An exact lookup
+returns nil when the Case list is empty. The history method returns the Case
+detail with `StateHistory` in chronological order. The Case summary carries
+current queue and assignee Resource IDs, including an explicit clear where
+recorded.
+
+### Record work with nested Observation requests
 
 Observation methods are available starting with Go SDK v1.5.0. They require
 an Operon environment with the Client API Observation endpoints deployed.
