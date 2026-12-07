@@ -35,7 +35,9 @@ case tags to `CreateCase` once.
 
 Use `ReportMovement` for subsequent state changes, `ReportAssignment` for
 queue or assignee changes, and `ReportDecision` for decisions. Each call uses
-the source row's event ID, timestamp, and actor. You can send your own IDs
+the source row's timestamp and can include its actor and event ID. If the
+source has no event ID, Operon generates one and returns it in the receipt.
+You can send your own IDs
 and names or select saved Operon resources. Later reports can also add case
 tags as optional arguments.
 

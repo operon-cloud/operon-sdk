@@ -28,7 +28,7 @@ func (c *Client) workflowFor(workstreamID ...string) *WorkstreamClient {
 
 // Movement reports that a case entered a state identified by StateCode or StateID.
 type Movement struct {
-	EventCorrelationID string    `json:"eventCorrelationId"`
+	EventCorrelationID string    `json:"eventCorrelationId,omitempty"`
 	CaseCorrelationID  string    `json:"caseCorrelationId"`
 	OccurredAt         time.Time `json:"occurredAt"`
 	ActorResourceID    string    `json:"actorResourceId,omitempty"`
@@ -51,7 +51,7 @@ type Movement struct {
 // For AssignmentClear, omit the IDs and name for that dimension.
 // An empty operation leaves that dimension unchanged.
 type Assignment struct {
-	EventCorrelationID string              `json:"eventCorrelationId"`
+	EventCorrelationID string              `json:"eventCorrelationId,omitempty"`
 	CaseCorrelationID  string              `json:"caseCorrelationId"`
 	OccurredAt         time.Time           `json:"occurredAt"`
 	ActorResourceID    string              `json:"actorResourceId,omitempty"`
@@ -71,7 +71,7 @@ type Assignment struct {
 // Decision reports a decision identified by DecisionCode or DecisionTypeID.
 // ChildID optionally identifies an item within the case using the source system's ID.
 type Decision struct {
-	EventCorrelationID string    `json:"eventCorrelationId"`
+	EventCorrelationID string    `json:"eventCorrelationId,omitempty"`
 	CaseCorrelationID  string    `json:"caseCorrelationId"`
 	OccurredAt         time.Time `json:"occurredAt"`
 	ActorResourceID    string    `json:"actorResourceId,omitempty"`

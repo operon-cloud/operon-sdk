@@ -244,6 +244,47 @@ func TestWorkflowCreateCaseSendsOneOpeningMovement(t *testing.T) {
 	}
 }
 
+func TestWorkflowWritesWithoutEventCorrelationID(t *testing.T) {
+	const fields = `"caseCorrelationId":"case-1","occurredAt":"2026-12-07T15:00:00Z"`
+	const prefix = "/v2/workstreams/ws/"
+	client, _ := newWorkflowTestClient(t, []operon.Token{{AccessToken: "token", WorkstreamID: "ws"}}, []workflowExchange{
+		{
+			method: http.MethodPost, uri: prefix + "movements", token: "token", body: `{` + fields + `,"stateCode":"NEW"}`,
+			status: http.StatusCreated, response: `{"receiptId":"r1","sourceEventId":"generated-opening","status":"accepted"}`,
+		},
+		{
+			method: http.MethodPost, uri: prefix + "movements", token: "token", body: `{` + fields + `,"stateCode":"REVIEW"}`,
+			status: http.StatusCreated, response: `{"receiptId":"r2","sourceEventId":"generated-movement","status":"accepted"}`,
+		},
+		{
+			method: http.MethodPost, uri: prefix + "assignments", token: "token", body: `{` + fields + `,"queueOperation":"clear"}`,
+			status: http.StatusCreated, response: `{"receiptId":"r3","sourceEventId":"generated-assignment","status":"accepted"}`,
+		},
+		{
+			method: http.MethodPost, uri: prefix + "decisions", token: "token", body: `{` + fields + `,"decisionCode":"APPROVE"}`,
+			status: http.StatusCreated, response: `{"receiptId":"r4","sourceEventId":"generated-decision","status":"accepted"}`,
+		},
+	})
+	ctx := t.Context()
+	ws := client.Workstream()
+	occurredAt := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	opening, err := ws.CreateCase(ctx, operon.Movement{CaseCorrelationID: "case-1", OccurredAt: occurredAt, StateCode: "NEW"}, nil)
+	require.NoError(t, err)
+	require.Equal(t, "generated-opening", opening.SourceEventID)
+
+	movement, err := ws.ReportMovement(ctx, operon.Movement{CaseCorrelationID: "case-1", OccurredAt: occurredAt, StateCode: "REVIEW"})
+	require.NoError(t, err)
+	require.Equal(t, "generated-movement", movement.SourceEventID)
+
+	assignment, err := ws.ReportAssignment(ctx, operon.Assignment{CaseCorrelationID: "case-1", OccurredAt: occurredAt, QueueOperation: operon.AssignmentClear})
+	require.NoError(t, err)
+	require.Equal(t, "generated-assignment", assignment.SourceEventID)
+
+	decision, err := ws.ReportDecision(ctx, operon.Decision{CaseCorrelationID: "case-1", OccurredAt: occurredAt, DecisionCode: "APPROVE"})
+	require.NoError(t, err)
+	require.Equal(t, "generated-decision", decision.SourceEventID)
+}
+
 func TestWorkflowReportsResourceNames(t *testing.T) {
 	const prefix = "/v2/workstreams/ws/"
 	const response = `{"receiptId":"receipt","status":"accepted"}`

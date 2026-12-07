@@ -7,10 +7,10 @@ already has.
 
 ## Installation
 
-From your application's Go module, install the v2.0.0 workflow routing update.
+From your application's Go module, install the v2.0.0 revision with optional event IDs.
 
 ```bash
-go get github.com/operon-cloud/operon-sdk/go/v2@go-sdk-v2.0.0-workflow-routing
+go get github.com/operon-cloud/operon-sdk/go/v2@go-sdk-v2.0.0-optional-event-id
 ```
 
 Go records this revision as a pseudo-version in `go.mod`. The original
@@ -37,8 +37,11 @@ self-assignment into a handoff between two people.
 | Assignments | `ReportAssignment` | Queue and assignee operations, with the destination IDs and names for each set. |
 | Decisions | `ReportDecision` | Decision code and name, plus reason code and name when supplied. |
 
-On all three event tabs, `case_id`, `event_id`, and `timestamp` become
-`CaseCorrelationID`, `EventCorrelationID`, and `OccurredAt`.
+On all three event tabs, pass `case_id` as `CaseCorrelationID` and
+`timestamp` as `OccurredAt`. If your source has an `event_id`, pass it as
+`EventCorrelationID`. Otherwise, leave the field unset. Operon generates an ID
+and returns it in `receipt.SourceEventID`. Submitting again without an event ID
+generates another ID, even for the same case and timestamp.
 Use `ActorExternalID` and `ActorName` for `actor_id` and `actor_name`.
 For `active_time_seconds`, leave `ActiveTimeSeconds` nil for a blank cell
 and pass a pointer to zero for a measured zero.

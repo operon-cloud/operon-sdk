@@ -2,6 +2,13 @@
 
 All notable SDK changes are documented in this file.
 
+## Go v2.0.0 optional event IDs - 2026-12-07
+
+- `CreateCase`, `ReportMovement`, `ReportAssignment`, and `ReportDecision` now
+  omit an empty `EventCorrelationID`. Supply your source event ID when available
+  or read the ID Operon generated from `receipt.SourceEventID`.
+- Install with `go get github.com/operon-cloud/operon-sdk/go/v2@go-sdk-v2.0.0-optional-event-id`.
+
 ## Go v2.0.0 workflow routing update - 2026-12-07
 
 - Existing Go submission, configuration, receipt, case, and resource helpers
