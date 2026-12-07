@@ -162,6 +162,7 @@ type ParticipantSummary struct {
 	CustomerID     string
 	WorkstreamID   string
 	WorkstreamName string
+	StateIDs       []string
 }
 
 // Workstream captures workstream configuration details returned by the client API.

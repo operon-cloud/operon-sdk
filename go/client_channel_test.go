@@ -3,6 +3,7 @@ package operon_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -76,22 +77,11 @@ func TestClientGetWorkstreamParticipantsAllowsOverride(t *testing.T) {
 		case "/v1/workstreams/channel-override/participants":
 			require.Equal(t, http.MethodGet, r.Method)
 			require.Equal(t, "Bearer "+tokenValue, r.Header.Get("Authorization"))
-			payload := operon.WorkstreamParticipantsResponse{
-				Participants: []operon.WorkstreamParticipant{
-					{
-						ID:        "participant-1",
-						DID:       "did:example:participant",
-						Status:    "active",
-						CreatedAt: time.Now().UTC(),
-						UpdatedAt: time.Now().UTC(),
-					},
-				},
-				TotalCount: 1,
-				Page:       1,
-				PageSize:   1000,
-				HasMore:    false,
-			}
-			require.NoError(t, json.NewEncoder(w).Encode(payload))
+			_, err := io.WriteString(w, `{"participants":[
+				{"id":"participant-1","did":"did:example:participant","status":"active","stateIds":["state-2","state-1"]},
+				{"id":"participant-2","did":"did:example:unmapped"}
+			],"totalCount":2,"page":1,"pageSize":1000,"hasMore":false}`)
+			require.NoError(t, err)
 		default:
 			t.Fatalf("unexpected path: %s", r.URL.Path)
 		}
@@ -105,8 +95,10 @@ func TestClientGetWorkstreamParticipantsAllowsOverride(t *testing.T) {
 
 	resp, err := client.GetWorkstreamParticipants(ctx, "channel-override")
 	require.NoError(t, err)
-	require.Len(t, resp.Participants, 1)
+	require.Len(t, resp.Participants, 2)
 	require.Equal(t, "participant-1", resp.Participants[0].ID)
+	require.Equal(t, []string{"state-2", "state-1"}, resp.Participants[0].StateIDs)
+	require.Nil(t, resp.Participants[1].StateIDs)
 }
 
 func TestClientGetWorkstreamInteractionsErrorsWithoutWorkstream(t *testing.T) {
@@ -189,22 +181,11 @@ func TestFetchWorkstreamParticipantsAllowsOverride(t *testing.T) {
 		require.Equal(t, http.MethodGet, r.Method)
 		require.Equal(t, "Bearer "+pat, r.Header.Get("Authorization"))
 
-		payload := operon.WorkstreamParticipantsResponse{
-			Participants: []operon.WorkstreamParticipant{
-				{
-					ID:        "participant-override",
-					DID:       "did:example:override",
-					Status:    "active",
-					CreatedAt: time.Now().UTC(),
-					UpdatedAt: time.Now().UTC(),
-				},
-			},
-			TotalCount: 1,
-			Page:       1,
-			PageSize:   1000,
-			HasMore:    false,
-		}
-		require.NoError(t, json.NewEncoder(w).Encode(payload))
+		_, err := io.WriteString(w, `{"participants":[
+			{"id":"participant-override","did":"did:example:override","stateIds":["state-1"]},
+			{"id":"participant-empty","did":"did:example:empty","stateIds":[]}
+		],"totalCount":2,"page":1,"pageSize":1000,"hasMore":false}`)
+		require.NoError(t, err)
 	}))
 	defer server.Close()
 
@@ -218,8 +199,10 @@ func TestFetchWorkstreamParticipantsAllowsOverride(t *testing.T) {
 
 	resp, err := operon.FetchWorkstreamParticipants(ctx, cfg, pat, "channel-override")
 	require.NoError(t, err)
-	require.Len(t, resp.Participants, 1)
+	require.Len(t, resp.Participants, 2)
 	require.Equal(t, "participant-override", resp.Participants[0].ID)
+	require.Equal(t, []string{"state-1"}, resp.Participants[0].StateIDs)
+	require.Equal(t, []string{}, resp.Participants[1].StateIDs)
 }
 
 func TestFetchWorkstreamInteractionsFailsWithoutWorkstream(t *testing.T) {

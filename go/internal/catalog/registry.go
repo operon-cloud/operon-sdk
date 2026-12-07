@@ -1,6 +1,9 @@
 package catalog
 
-import "sync"
+import (
+	"slices"
+	"sync"
+)
 
 // InteractionType describes whether an interaction represents work or movement.
 type InteractionType string
@@ -51,7 +54,7 @@ type Interaction struct {
 	ROITime             int
 }
 
-// Participant captures an ID to DID mapping for cached directory lookups.
+// Participant captures a directory entry with its DID and configured states.
 type Participant struct {
 	ID             string
 	DID            string
@@ -60,6 +63,7 @@ type Participant struct {
 	CustomerID     string
 	WorkstreamID   string
 	WorkstreamName string
+	StateIDs       []string
 }
 
 // Registry is a threadsafe cache for interaction and participant directories.
@@ -119,6 +123,7 @@ func (r *Registry) ReplaceParticipants(items []Participant) {
 		if item.ID == "" || item.DID == "" {
 			continue
 		}
+		item.StateIDs = slices.Clone(item.StateIDs)
 		snapshot[item.ID] = item
 	}
 
@@ -134,6 +139,7 @@ func (r *Registry) Participants() []Participant {
 
 	result := make([]Participant, 0, len(r.participants))
 	for _, item := range r.participants {
+		item.StateIDs = slices.Clone(item.StateIDs)
 		result = append(result, item)
 	}
 	return result

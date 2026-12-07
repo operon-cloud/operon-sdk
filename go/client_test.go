@@ -1067,8 +1067,9 @@ func TestClientParticipantsReturnsCopy(t *testing.T) {
 		case "/v1/participants":
 			payload := map[string]any{
 				"data": []map[string]any{
-					{"id": "participant-src", "did": "did:example:source"},
+					{"id": "participant-src", "did": "did:example:source", "stateIds": []string{"state-2", "state-1"}},
 					{"id": "participant-tgt", "did": "did:example:target"},
+					{"id": "participant-empty", "did": "did:example:empty", "stateIds": []string{}},
 				},
 			}
 			require.NoError(t, json.NewEncoder(w).Encode(payload))
@@ -1085,34 +1086,23 @@ func TestClientParticipantsReturnsCopy(t *testing.T) {
 
 	participants, err := client.Participants(ctx)
 	require.NoError(t, err)
-	require.Len(t, participants, 2)
+	expected := []operon.ParticipantSummary{
+		{ID: "participant-src", DID: "did:example:source", StateIDs: []string{"state-2", "state-1"}},
+		{ID: "participant-tgt", DID: "did:example:target"},
+		{ID: "participant-empty", DID: "did:example:empty", StateIDs: []string{}},
+	}
+	require.ElementsMatch(t, expected, participants)
 
-	sourcePreserved := false
-	targetPreserved := false
-	for _, p := range participants {
-		switch p.ID {
-		case "participant-src":
-			require.Equal(t, "did:example:source", p.DID)
-			sourcePreserved = true
-		case "participant-tgt":
-			require.Equal(t, "did:example:target", p.DID)
-			targetPreserved = true
+	for i := range participants {
+		if participants[i].ID == "participant-src" {
+			participants[i].DID = "tampered"
+			participants[i].StateIDs[0] = "tampered"
 		}
 	}
-	require.True(t, sourcePreserved)
-	require.True(t, targetPreserved)
-
-	participants[0].DID = "tampered"
 
 	fresh, err := client.Participants(ctx)
 	require.NoError(t, err)
-	sourceRestored := false
-	for _, p := range fresh {
-		if p.ID == "participant-src" {
-			sourceRestored = p.DID == "did:example:source"
-		}
-	}
-	require.True(t, sourceRestored)
+	require.ElementsMatch(t, expected, fresh)
 }
 
 func TestReferenceFetchFailsWhenParticipantsFail(t *testing.T) {

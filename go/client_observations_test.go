@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -119,8 +120,10 @@ func TestObservationClientWithWorkstreamCredential(t *testing.T) {
 	require.Equal(t, []operon.ObservationCatalogEntry{}, cfg.MovementReasons)
 	require.Equal(t, []operon.ObservationCatalogEntry{}, cfg.DecisionTypes)
 	require.Equal(t, []operon.ObservationCatalogEntry{}, cfg.DecisionReasons)
-	require.Equal(t, []operon.ObservationCatalogEntry{
-		{ID: "participant-1", SourceCode: "did:operon:test", SourceName: "UM", DisplayName: "UM", Status: "active"},
+	require.Equal(t, []operon.ObservationSystemCatalogEntry{
+		{ObservationCatalogEntry: operon.ObservationCatalogEntry{
+			ID: "participant-1", SourceCode: "did:operon:test", SourceName: "UM", DisplayName: "UM", Status: "active",
+		}},
 	}, cfg.Systems)
 
 	occurredAt, err := time.Parse(time.RFC3339, "2026-12-01T14:09:00-05:00")
@@ -173,6 +176,46 @@ func TestObservationClientWithWorkstreamCredential(t *testing.T) {
 	require.Equal(t, "PUBLISH_FAILED", failed.FailureCode)
 	require.Equal(t, int32(len(exchanges)), exchangeCount.Load())
 	require.Equal(t, int32(1), tokenCount.Load())
+}
+
+func TestObservationConfigurationStatesForSystem(t *testing.T) {
+	provider := &rotatingTokenProvider{tokens: []operon.Token{{AccessToken: "bearer", WorkstreamID: "ws"}}}
+	client, cleanup := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "/v1/workstreams/ws/observation-configuration", r.URL.Path)
+		_, _ = w.Write([]byte(`{
+			"states": [
+				{"id":"state-new","sourceCode":"NEW","sourceName":"New","displayName":"New"},
+				{"id":"state-review","sourceCode":"REVIEW","sourceName":"Review","displayName":"In review"},
+				{"sourceName":"Unassigned","displayName":"Unassigned"}
+			],
+			"systems": [
+				{"id":"system-a","sourceCode":"did:operon:test","sourceName":"UM","displayName":"UM",
+				 "stateIds":["state-review","state-removed","REVIEW","STATE-NEW","","state-new"]},
+				{"id":"system-omitted"},
+				{"id":"system-empty","stateIds":[]},
+				{"id":"system-stale","stateIds":["state-removed"]}
+			]
+		}`))
+	}, operon.Config{TokenProvider: provider})
+	defer cleanup()
+
+	config, err := client.GetObservationConfiguration(t.Context())
+	require.NoError(t, err)
+	require.Len(t, config.States, 3)
+	require.Len(t, config.Systems, 4)
+	wantStates := []operon.ObservationCatalogEntry{config.States[1], config.States[0]}
+	if got := config.StatesForSystem("system-a"); !slices.Equal(got, wantStates) {
+		t.Errorf("resolved states = %v, want %v", got, wantStates)
+	}
+	require.Equal(t, []string{"state-review", "state-removed", "REVIEW", "STATE-NEW", "", "state-new"}, config.Systems[0].StateIDs)
+	require.Nil(t, config.Systems[1].StateIDs)
+	require.Equal(t, []string{}, config.Systems[2].StateIDs)
+	for _, id := range []string{"system-omitted", "system-empty", "system-stale", "SYSTEM-A", " system-a ", "did:operon:test", "UM", ""} {
+		require.Nil(t, config.StatesForSystem(id), "ID %q", id)
+	}
+	var missingConfig *operon.ObservationConfiguration
+	require.Nil(t, missingConfig.StatesForSystem("system-a"))
 }
 
 func TestObservationClientPreservesAPIErrors(t *testing.T) {

@@ -76,16 +76,56 @@ type ObservationCatalogEntry struct {
 	Status       string `json:"status,omitempty"`
 }
 
+// ObservationSystemCatalogEntry describes a System and its optional mapping to States.
+type ObservationSystemCatalogEntry struct {
+	ObservationCatalogEntry
+	// StateIDs identifies entries in the same response's state catalog.
+	StateIDs []string `json:"stateIds,omitempty"`
+}
+
 // ObservationConfiguration contains capture settings and source vocabulary for a workstream.
 type ObservationConfiguration struct {
-	WorkstreamID    string                    `json:"workstreamId"`
-	OperationMode   string                    `json:"operationMode"`
-	Capabilities    ObservationCapabilities   `json:"capabilities"`
-	States          []ObservationCatalogEntry `json:"states"`
-	MovementReasons []ObservationCatalogEntry `json:"movementReasons"`
-	DecisionTypes   []ObservationCatalogEntry `json:"decisionTypes"`
-	DecisionReasons []ObservationCatalogEntry `json:"decisionReasons"`
-	Systems         []ObservationCatalogEntry `json:"systems"`
+	WorkstreamID    string                          `json:"workstreamId"`
+	OperationMode   string                          `json:"operationMode"`
+	Capabilities    ObservationCapabilities         `json:"capabilities"`
+	States          []ObservationCatalogEntry       `json:"states"`
+	MovementReasons []ObservationCatalogEntry       `json:"movementReasons"`
+	DecisionTypes   []ObservationCatalogEntry       `json:"decisionTypes"`
+	DecisionReasons []ObservationCatalogEntry       `json:"decisionReasons"`
+	Systems         []ObservationSystemCatalogEntry `json:"systems"`
+}
+
+// StatesForSystem resolves a System's State IDs against this configuration's state catalog.
+// It matches the System ID exactly, preserves mapping order, and skips unknown State IDs.
+// It returns nil if no mapped states are available.
+func (c *ObservationConfiguration) StatesForSystem(systemID string) []ObservationCatalogEntry {
+	if c == nil || systemID == "" {
+		return nil
+	}
+	var stateIDs []string
+	for _, system := range c.Systems {
+		if system.ID == systemID {
+			stateIDs = system.StateIDs
+			break
+		}
+	}
+	if len(stateIDs) == 0 {
+		return nil
+	}
+
+	statesByID := make(map[string]ObservationCatalogEntry, len(c.States))
+	for _, state := range c.States {
+		if state.ID != "" {
+			statesByID[state.ID] = state
+		}
+	}
+	var states []ObservationCatalogEntry
+	for _, id := range stateIDs {
+		if state, ok := statesByID[id]; ok {
+			states = append(states, state)
+		}
+	}
+	return states
 }
 
 // AssignmentOperation determines whether the event sets or clears an assignee.

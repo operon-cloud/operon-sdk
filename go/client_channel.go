@@ -76,6 +76,7 @@ type WorkstreamParticipant struct {
 	CustomerID     string    `json:"customerId,omitempty"`
 	WorkstreamID   string    `json:"workstreamId,omitempty"`
 	WorkstreamName string    `json:"workstreamName,omitempty"`
+	StateIDs       []string  `json:"stateIds,omitempty"`
 	Tags           []string  `json:"tags,omitempty"`
 	CreatedAt      time.Time `json:"createdAt"`
 	UpdatedAt      time.Time `json:"updatedAt"`

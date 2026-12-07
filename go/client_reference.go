@@ -48,7 +48,7 @@ func (c *Client) Interactions(ctx context.Context) ([]InteractionSummary, error)
 	return result, nil
 }
 
-// Participants returns the cached participant directory (ID -> DID).
+// Participants returns a copy of the cached participant directory.
 func (c *Client) Participants(ctx context.Context) ([]ParticipantSummary, error) {
 	if err := c.ensureInitialized(ctx); err != nil {
 		return nil, err
@@ -69,6 +69,7 @@ func (c *Client) Participants(ctx context.Context) ([]ParticipantSummary, error)
 			CustomerID:     item.CustomerID,
 			WorkstreamID:   item.WorkstreamID,
 			WorkstreamName: item.WorkstreamName,
+			StateIDs:       item.StateIDs,
 		})
 	}
 	return result, nil
@@ -309,13 +310,14 @@ func (c *Client) fetchParticipants(ctx context.Context, token string) ([]catalog
 
 	var payload struct {
 		Data []struct {
-			ID             string `json:"id"`
-			DID            string `json:"did"`
-			Name           string `json:"name"`
-			Status         string `json:"status"`
-			CustomerID     string `json:"customerId"`
-			WorkstreamID   string `json:"workstreamId"`
-			WorkstreamName string `json:"workstreamName"`
+			ID             string   `json:"id"`
+			DID            string   `json:"did"`
+			Name           string   `json:"name"`
+			Status         string   `json:"status"`
+			CustomerID     string   `json:"customerId"`
+			WorkstreamID   string   `json:"workstreamId"`
+			WorkstreamName string   `json:"workstreamName"`
+			StateIDs       []string `json:"stateIds"`
 		} `json:"data"`
 	}
 
@@ -337,6 +339,7 @@ func (c *Client) fetchParticipants(ctx context.Context, token string) ([]catalog
 			CustomerID:     item.CustomerID,
 			WorkstreamID:   item.WorkstreamID,
 			WorkstreamName: item.WorkstreamName,
+			StateIDs:       item.StateIDs,
 		})
 	}
 	return result, nil

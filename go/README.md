@@ -313,6 +313,12 @@ catalog ID for an uncoded entry or when selecting a specific record. Use
 `ListObservationResources` to obtain the Workstream Resource IDs used for
 actors, queues, and assignees.
 
+System entries expose their configured `StateIDs`. Call
+`config.StatesForSystem(system.ID)` to resolve those IDs against the State
+catalog from the same configuration response. An omitted or empty `StateIDs`
+slice means the System has no configured mapping. Participant lists expose
+the same IDs for callers that use those endpoints.
+
 ```go
 receipt, err := client.SubmitFlatMovement(ctx, operon.FlatMovementRequest{
     FlatObservationEvent: operon.FlatObservationEvent{
