@@ -56,7 +56,7 @@ func ValidateSession(ctx context.Context, cfg SessionValidationConfig, pat strin
 		httpClient = &http.Client{Timeout: DefaultHTTPTimeout}
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/v1/session/validate", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/v2/session/validate", nil)
 	if err != nil {
 		return SessionInfo{}, fmt.Errorf("build validation request: %w", err)
 	}

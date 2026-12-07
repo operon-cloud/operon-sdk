@@ -29,7 +29,7 @@ func TestSubmitFlatObservationWireContract(t *testing.T) {
 		submit     func(context.Context, *operon.Client) (*operon.ObservationReceipt, error)
 	}{
 		"movement": {
-			path: "/v1/workstreams/ws%2Fflat/movements",
+			path: "/v2/workstreams/ws%2Fflat/movements",
 			body: `{"eventCorrelationId":"movement","caseCorrelationId":"case-1","occurredAt":"2026-12-04T09:05:09-08:00",
 				"actorResourceId":"actor-1","activeTimeSeconds":0,"stateCode":"IN_REVIEW","stateName":"In review",
 				"systemCode":"did:example:um","systemId":"participant-1","systemName":"UM","reasonId":"reason-1","reasonName":"Ready"}`,
@@ -46,7 +46,7 @@ func TestSubmitFlatObservationWireContract(t *testing.T) {
 			},
 		},
 		"assignment": {
-			path: "/v1/workstreams/ws%2Fflat/assignments",
+			path: "/v2/workstreams/ws%2Fflat/assignments",
 			body: `{"eventCorrelationId":"assignment","caseCorrelationId":"case-1","occurredAt":"2026-12-04T09:05:09-08:00",
 				"queueOperation":"set","queueResourceId":"queue-1","assigneeOperation":"clear"}`,
 			submit: func(ctx context.Context, client *operon.Client) (*operon.ObservationReceipt, error) {
@@ -57,7 +57,7 @@ func TestSubmitFlatObservationWireContract(t *testing.T) {
 			},
 		},
 		"reassignment": {
-			path: "/v1/workstreams/ws%2Fflat/assignments",
+			path: "/v2/workstreams/ws%2Fflat/assignments",
 			body: `{"eventCorrelationId":"reassignment","caseCorrelationId":"case-1","occurredAt":"2026-12-04T09:05:09-08:00",
 				"queueOperation":"clear","assigneeOperation":"set","assigneeResourceId":"reviewer-1"}`,
 			submit: func(ctx context.Context, client *operon.Client) (*operon.ObservationReceipt, error) {
@@ -68,7 +68,7 @@ func TestSubmitFlatObservationWireContract(t *testing.T) {
 			},
 		},
 		"queue-only": {
-			path: "/v1/workstreams/ws%2Fflat/assignments",
+			path: "/v2/workstreams/ws%2Fflat/assignments",
 			body: `{"eventCorrelationId":"queue-only","caseCorrelationId":"case-1","occurredAt":"2026-12-04T09:05:09-08:00","queueOperation":"clear"}`,
 			submit: func(ctx context.Context, client *operon.Client) (*operon.ObservationReceipt, error) {
 				return client.SubmitFlatAssignment(ctx, operon.FlatAssignmentRequest{
@@ -78,7 +78,7 @@ func TestSubmitFlatObservationWireContract(t *testing.T) {
 			},
 		},
 		"decision": {
-			path: "/v1/workstreams/explicit%20ws/decisions",
+			path: "/v2/workstreams/explicit%20ws/decisions",
 			body: `{"eventCorrelationId":"decision","caseCorrelationId":"case-1","occurredAt":"2026-12-04T09:05:09-08:00",
 				"decisionTypeId":"decision-1","decisionName":"Approved","childId":"line-1",
 				"systemCode":"did:example:um","reasonCode":"CRITERIA_MET","activeTimeSeconds":9223372036854775807}`,
@@ -93,7 +93,7 @@ func TestSubmitFlatObservationWireContract(t *testing.T) {
 			},
 		},
 		"case-decision": {
-			path: "/v1/workstreams/ws%2Fflat/decisions",
+			path: "/v2/workstreams/ws%2Fflat/decisions",
 			body: `{"eventCorrelationId":"case-decision","caseCorrelationId":"case-1","occurredAt":"2026-12-04T09:05:09-08:00",
 				"decisionCode":"CUSTOM_UNMAPPED"}`,
 			submit: func(ctx context.Context, client *operon.Client) (*operon.ObservationReceipt, error) {
@@ -137,7 +137,7 @@ func TestSubmitFlatObservationWireContract(t *testing.T) {
 		decoder.UseNumber()
 		assert.NoError(t, decoder.Decode(&expectedBody))
 		assert.Equal(t, expectedBody, actual)
-		w.WriteHeader(http.StatusAccepted)
+		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(operon.ObservationReceipt{
 			ReceiptID: "receipt-" + id, SourceEventID: id, CaseCorrelationID: "case-1",
 			Status: operon.ObservationAccepted, AcceptedAt: occurredAt.UTC(),
@@ -161,7 +161,7 @@ func TestSubmitFlatObservationPreservesSourceDIDError(t *testing.T) {
 	const message = "This observation requires a credential with a source DID"
 	provider := &rotatingTokenProvider{tokens: []operon.Token{{AccessToken: "bearer", WorkstreamID: "ws"}}}
 	client, cleanup := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/v1/workstreams/ws/movements", r.URL.Path)
+		assert.Equal(t, "/v2/workstreams/ws/movements", r.URL.Path)
 		w.WriteHeader(http.StatusForbidden)
 		_ = json.NewEncoder(w).Encode(map[string]string{
 			"code": "SOURCE_DID_REQUIRED", "message": message, "request_id": "req-source-did",

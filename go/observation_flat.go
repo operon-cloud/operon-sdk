@@ -2,7 +2,6 @@ package operon
 
 import (
 	"context"
-	"net/http"
 	"time"
 )
 
@@ -58,15 +57,15 @@ type FlatDecisionRequest struct {
 
 // SubmitFlatMovement records a movement in the credential's workstream by default.
 func (c *Client) SubmitFlatMovement(ctx context.Context, req FlatMovementRequest, workstreamID ...string) (*ObservationReceipt, error) {
-	return observationRequest[ObservationReceipt](ctx, c, http.MethodPost, "movements", req, workstreamID...)
+	return c.workflowFor(workstreamID...).reportMovement(ctx, req)
 }
 
 // SubmitFlatAssignment records independent queue and assignee changes.
 func (c *Client) SubmitFlatAssignment(ctx context.Context, req FlatAssignmentRequest, workstreamID ...string) (*ObservationReceipt, error) {
-	return observationRequest[ObservationReceipt](ctx, c, http.MethodPost, "assignments", req, workstreamID...)
+	return c.workflowFor(workstreamID...).reportAssignment(ctx, req)
 }
 
 // SubmitFlatDecision records a decision for a case or an item within it.
 func (c *Client) SubmitFlatDecision(ctx context.Context, req FlatDecisionRequest, workstreamID ...string) (*ObservationReceipt, error) {
-	return observationRequest[ObservationReceipt](ctx, c, http.MethodPost, "decisions", req, workstreamID...)
+	return c.workflowFor(workstreamID...).reportDecision(ctx, req)
 }

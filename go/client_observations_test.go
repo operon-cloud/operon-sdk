@@ -23,9 +23,9 @@ func TestObservationClientWithWorkstreamCredential(t *testing.T) {
 		"workstream_id": "ws/12", "api_capabilities": []string{"observations"},
 	})
 	const (
-		base       = "/custom/client-api/v1/workstreams/"
+		base       = "/custom/client-api/v2/workstreams/"
 		acceptedAt = "2026-12-01T19:10:00Z"
-		config     = `{"workstreamId":"ws/12","operationMode":"observation",
+		config     = `{"workstreamId":"ws/12","name":"Clinical Review",
 			"capabilities":{"movements":true,"assignments":true,"decisions":true,"risks":false,"slaTracking":true},
 			"states":[{"id":"state-review","sourceCode":"REVIEW","sourceName":"Review","displayName":"In review","sourceSystem":"UM","status":"active"}],
 			"movementReasons":[],"decisionTypes":[],"decisionReasons":[],
@@ -40,25 +40,25 @@ func TestObservationClientWithWorkstreamCredential(t *testing.T) {
 		status             int
 		response           string
 	}{
-		{http.MethodGet, base + "ws%2F12/observation-configuration", "", http.StatusOK, config},
+		{http.MethodGet, base + "ws%2F12/configuration", "", http.StatusOK, config},
 		{http.MethodPost, base + "ws%2F12/movements", `{
 			"sourceEventId":"movement-1","caseCorrelationId":"case-1","occurredAt":"2026-12-01T14:09:00-05:00",
 			"sourceSequence":9223372036854775807,"activeTimeSeconds":0,"actor":{"externalId":"staff","displayName":"Reviewer"},
 			"state":{"sourceCode":"REVIEW"},"previousState":{"sourceName":"New"},"reason":{"sourceCode":"READY","sourceName":"Ready for review"}
-		}`, http.StatusAccepted, receipt("r/1", "movement-1", "accepted", "")},
+		}`, http.StatusCreated, receipt("r/1", "movement-1", "accepted", "")},
 		{http.MethodPost, base + "ws%2F12/assignments", `{
 			"sourceEventId":"assign-1","caseCorrelationId":"case-1","occurredAt":"2026-12-01T14:09:00-05:00",
 			"operation":"set","assignee":{"externalId":"staff"}
-		}`, http.StatusAccepted, receipt("r-2", "assign-1", "accepted", "")},
+		}`, http.StatusCreated, receipt("r-2", "assign-1", "accepted", "")},
 		{http.MethodPost, base + "ws%2F12/assignments", `{
 			"sourceEventId":"assign-2","caseCorrelationId":"case-1","occurredAt":"2026-12-01T14:09:00-05:00","operation":"clear"
-		}`, http.StatusAccepted, receipt("r-3", "assign-2", "accepted", "")},
+		}`, http.StatusCreated, receipt("r-3", "assign-2", "accepted", "")},
 		{http.MethodPost, base + "other%20ws/decisions", `{
 			"sourceEventId":"decision-1","caseCorrelationId":"case-1","occurredAt":"2026-12-01T14:09:00-05:00",
 			"decision":{"sourceName":"Approve"},"reason":{"sourceCode":"CRITERIA"},"state":{"sourceName":"Review"}
-		}`, http.StatusAccepted, receipt("r-4", "decision-1", "accepted", "")},
-		{http.MethodGet, base + "ws%2F12/observations/r%2F1", "", http.StatusOK, receipt("r/1", "movement-1", "published", "")},
-		{http.MethodGet, base + "ws%2F12/observations/r-2", "", http.StatusOK, receipt("r-2", "assign-1", "failed", "PUBLISH_FAILED")},
+		}`, http.StatusCreated, receipt("r-4", "decision-1", "accepted", "")},
+		{http.MethodGet, base + "ws%2F12/receipts/r%2F1", "", http.StatusOK, receipt("r/1", "movement-1", "published", "")},
+		{http.MethodGet, base + "ws%2F12/receipts/r-2", "", http.StatusOK, receipt("r-2", "assign-1", "failed", "PUBLISH_FAILED")},
 	}
 	var exchangeCount, tokenCount atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -163,7 +163,7 @@ func TestObservationClientWithWorkstreamCredential(t *testing.T) {
 		Decision:         operon.ObservationSourceValue{SourceName: "Approve"},
 		Reason:           &operon.ObservationSourceValue{SourceCode: "CRITERIA"},
 		State:            &operon.ObservationSourceValue{SourceName: "Review"},
-	}, " other ws ")
+	}, "  ", " other ws ", "ignored")
 	require.NoError(t, err)
 	require.Equal(t, operon.ObservationAccepted, decided.Status)
 
@@ -182,7 +182,7 @@ func TestObservationConfigurationStatesForSystem(t *testing.T) {
 	provider := &rotatingTokenProvider{tokens: []operon.Token{{AccessToken: "bearer", WorkstreamID: "ws"}}}
 	client, cleanup := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodGet, r.Method)
-		assert.Equal(t, "/v1/workstreams/ws/observation-configuration", r.URL.Path)
+		assert.Equal(t, "/v2/workstreams/ws/configuration", r.URL.Path)
 		_, _ = w.Write([]byte(`{
 			"states": [
 				{"id":"state-new","sourceCode":"NEW","sourceName":"New","displayName":"New"},
@@ -230,7 +230,7 @@ func TestObservationClientPreservesAPIErrors(t *testing.T) {
 		t.Run(tt.code, func(t *testing.T) {
 			provider := &rotatingTokenProvider{tokens: []operon.Token{{AccessToken: "bearer", WorkstreamID: "ws"}}}
 			client, cleanup := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-				assert.Equal(t, "/v1/workstreams/ws/movements", r.URL.Path)
+				assert.Equal(t, "/v2/workstreams/ws/movements", r.URL.Path)
 				w.WriteHeader(tt.status)
 				_ = json.NewEncoder(w).Encode(map[string]string{"code": tt.code, "message": tt.message, "request_id": tt.request})
 			}, operon.Config{TokenProvider: provider})

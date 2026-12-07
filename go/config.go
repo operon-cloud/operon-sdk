@@ -39,7 +39,7 @@ type Config struct {
 	SessionHeartbeatInterval time.Duration
 	// SessionHeartbeatTimeout overrides the timeout per heartbeat call.
 	SessionHeartbeatTimeout time.Duration
-	// SessionHeartbeatURL customizes the heartbeat endpoint; defaults to BaseURL + /v1/session/heartbeat.
+	// SessionHeartbeatURL customizes the heartbeat endpoint. It defaults to BaseURL + /v2/session/heartbeat.
 	SessionHeartbeatURL string
 }
 
@@ -111,7 +111,7 @@ func (c *Config) Validate() error {
 
 		heartbeatURL := strings.TrimSpace(c.SessionHeartbeatURL)
 		if heartbeatURL == "" {
-			heartbeatURL = c.BaseURL + "/v1/session/heartbeat"
+			heartbeatURL = c.BaseURL + "/v2/session/heartbeat"
 		}
 		if _, err := url.ParseRequestURI(heartbeatURL); err != nil {
 			return fmt.Errorf("invalid SessionHeartbeatURL: %w", err)

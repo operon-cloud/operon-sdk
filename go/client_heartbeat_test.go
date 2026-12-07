@@ -23,7 +23,10 @@ func TestClientHeartbeatSendsRequests(t *testing.T) {
 		case "/oauth2/token":
 			count := tokenCount.Add(1)
 			fmt.Fprintf(w, `{"access_token":"token-%d","token_type":"Bearer","expires_in":3600}`, count)
-		case "/client-api/v1/session/heartbeat":
+		case "/client-api/v2/session/heartbeat":
+			if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer token-1" {
+				t.Errorf("unexpected heartbeat method or authorization")
+			}
 			heartbeatCount.Add(1)
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
@@ -47,9 +50,7 @@ func TestClientHeartbeatSendsRequests(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 
 	require.NoError(t, client.Init(context.Background()))
-	time.Sleep(40 * time.Millisecond)
-
-	require.GreaterOrEqual(t, heartbeatCount.Load(), int32(3), "expected multiple heartbeat calls")
+	require.Eventually(t, func() bool { return heartbeatCount.Load() >= 3 }, time.Second, time.Millisecond)
 }
 
 func TestClientHeartbeatForcesRefreshOnUnauthorized(t *testing.T) {
@@ -59,11 +60,14 @@ func TestClientHeartbeatForcesRefreshOnUnauthorized(t *testing.T) {
 	var heartbeatCount atomic.Int32
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
+		switch r.URL.RequestURI() {
 		case "/oauth2/token":
 			count := tokenCount.Add(1)
 			fmt.Fprintf(w, `{"access_token":"token-%d","token_type":"Bearer","expires_in":3600}`, count)
-		case "/client-api/v1/session/heartbeat":
+		case "/custom/heartbeat?probe=sdk":
+			if r.Method != http.MethodGet {
+				t.Errorf("unexpected heartbeat method %s", r.Method)
+			}
 			call := heartbeatCount.Add(1)
 			if call == 1 {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -83,6 +87,7 @@ func TestClientHeartbeatForcesRefreshOnUnauthorized(t *testing.T) {
 		ClientSecret:             "secret",
 		SessionHeartbeatInterval: 10 * time.Millisecond,
 		SessionHeartbeatTimeout:  time.Second,
+		SessionHeartbeatURL:      server.URL + "/custom/heartbeat?probe=sdk",
 	}
 
 	client, err := NewClient(cfg)
@@ -90,8 +95,7 @@ func TestClientHeartbeatForcesRefreshOnUnauthorized(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 
 	require.NoError(t, client.Init(context.Background()))
-	time.Sleep(60 * time.Millisecond)
-
-	require.GreaterOrEqual(t, heartbeatCount.Load(), int32(2))
-	require.GreaterOrEqual(t, tokenCount.Load(), int32(2), "force refresh should mint another token")
+	require.Eventually(t, func() bool {
+		return heartbeatCount.Load() >= 2 && tokenCount.Load() >= 2
+	}, time.Second, time.Millisecond)
 }

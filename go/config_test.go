@@ -117,7 +117,7 @@ func TestConfigValidateHeartbeatDefaults(t *testing.T) {
 	require.NoError(t, cfg.Validate())
 	require.Equal(t, time.Minute, cfg.SessionHeartbeatInterval)
 	require.Equal(t, defaultHeartbeatTimeout, cfg.SessionHeartbeatTimeout)
-	require.Equal(t, DefaultBaseURL+"/v1/session/heartbeat", cfg.SessionHeartbeatURL)
+	require.Equal(t, DefaultBaseURL+"/v2/session/heartbeat", cfg.SessionHeartbeatURL)
 }
 
 func TestConfigValidateRejectsNegativeHeartbeatInterval(t *testing.T) {

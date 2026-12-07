@@ -3,8 +3,10 @@ package operon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -150,43 +152,85 @@ type observationCaseHistoryResponse struct {
 	Case ObservationCaseDetail `json:"case"`
 }
 
-// ListObservationResources returns saved resources in the Observation workstream.
-func (c *Client) ListObservationResources(ctx context.Context, workstreamID ...string) ([]ObservationResource, error) {
-	response, err := observationRequest[observationResourcesResponse](ctx, c, http.MethodGet, "observation-resources", nil, workstreamID...)
+// ListResources returns the saved resources in this Workstream.
+func (c *WorkstreamClient) ListResources(ctx context.Context) ([]ObservationResource, error) {
+	response, err := workstreamRequest[observationResourcesResponse](ctx, c, http.MethodGet, "resources", nil)
 	if err != nil {
 		return nil, err
 	}
 	return response.Resources, nil
 }
 
-// ListObservationCases returns up to ten cases by most recent activity in the Observation workstream.
-func (c *Client) ListObservationCases(ctx context.Context, workstreamID ...string) ([]ObservationCaseSummary, error) {
-	response, err := observationRequest[observationCasesResponse](ctx, c, http.MethodGet, "observation-cases", nil, workstreamID...)
+// ListCases returns up to ten Cases ordered by most recent activity.
+func (c *WorkstreamClient) ListCases(ctx context.Context) ([]ObservationCaseSummary, error) {
+	response, err := workstreamRequest[observationCasesResponse](ctx, c, http.MethodGet, "cases", nil)
 	if err != nil {
 		return nil, err
 	}
 	return response.Cases, nil
 }
 
-// GetObservationCase looks up an exact platform case ID and returns (nil, nil) if it is unavailable.
-func (c *Client) GetObservationCase(ctx context.Context, caseID string, workstreamID ...string) (*ObservationCaseSummary, error) {
-	query := url.Values{"caseId": {caseID}}.Encode()
-	response, err := observationRequest[observationCasesResponse](ctx, c, http.MethodGet, "observation-cases?"+query, nil, workstreamID...)
+// GetCase returns a Case by its platform ID. A missing Case returns a 404 APIError.
+func (c *WorkstreamClient) GetCase(ctx context.Context, caseID string) (*ObservationCaseSummary, error) {
+	path, err := casePath(caseID)
 	if err != nil {
 		return nil, err
 	}
-	if len(response.Cases) == 0 {
-		return nil, nil
-	}
-	return &response.Cases[0], nil
+	return workstreamRequest[ObservationCaseSummary](ctx, c, http.MethodGet, path, nil)
 }
 
-// GetObservationCaseHistory returns the public case detail and its event history in chronological order.
-func (c *Client) GetObservationCaseHistory(ctx context.Context, caseID string, workstreamID ...string) (*ObservationCaseDetail, error) {
-	query := url.Values{"caseId": {caseID}}.Encode()
-	response, err := observationRequest[observationCaseHistoryResponse](ctx, c, http.MethodGet, "observation-cases/history?"+query, nil, workstreamID...)
+// LookupCaseByCorrelationID returns a Case by its exact source correlation ID.
+// A missing Case returns a 404 APIError.
+func (c *WorkstreamClient) LookupCaseByCorrelationID(ctx context.Context, correlationID string) (*ObservationCaseSummary, error) {
+	body := struct {
+		CorrelationID string `json:"correlationId"`
+	}{CorrelationID: correlationID}
+	return workstreamRequest[ObservationCaseSummary](ctx, c, http.MethodPost, "cases/lookup", body)
+}
+
+// GetCaseHistory returns the Case detail and complete event history by platform Case ID.
+func (c *WorkstreamClient) GetCaseHistory(ctx context.Context, caseID string) (*ObservationCaseDetail, error) {
+	path, err := casePath(caseID)
+	if err != nil {
+		return nil, err
+	}
+	response, err := workstreamRequest[observationCaseHistoryResponse](ctx, c, http.MethodGet, path+"/history", nil)
 	if err != nil {
 		return nil, err
 	}
 	return &response.Case, nil
+}
+
+func casePath(caseID string) (string, error) {
+	// Empty and dot segments can resolve to a different endpoint.
+	if strings.TrimSpace(caseID) == "" || caseID == "." || caseID == ".." {
+		return "", errors.New("invalid platform Case ID")
+	}
+	return "cases/" + url.PathEscape(caseID), nil
+}
+
+// ListObservationResources returns saved resources in the Observation workstream.
+func (c *Client) ListObservationResources(ctx context.Context, workstreamID ...string) ([]ObservationResource, error) {
+	return c.workflowFor(workstreamID...).ListResources(ctx)
+}
+
+// ListObservationCases returns up to ten cases by most recent activity in the Observation workstream.
+func (c *Client) ListObservationCases(ctx context.Context, workstreamID ...string) ([]ObservationCaseSummary, error) {
+	return c.workflowFor(workstreamID...).ListCases(ctx)
+}
+
+// GetObservationCase looks up an exact platform case ID and returns (nil, nil) if the Case is absent.
+func (c *Client) GetObservationCase(ctx context.Context, caseID string, workstreamID ...string) (*ObservationCaseSummary, error) {
+	summary, err := c.workflowFor(workstreamID...).GetCase(ctx, caseID)
+	var apiErr *APIError
+	// The gateway also uses NOT_FOUND when it cannot resolve the Workstream.
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound && apiErr.Code == "NOT_FOUND" && apiErr.Message == "Case not found" {
+		return nil, nil
+	}
+	return summary, err
+}
+
+// GetObservationCaseHistory returns the public case detail and its event history in chronological order.
+func (c *Client) GetObservationCaseHistory(ctx context.Context, caseID string, workstreamID ...string) (*ObservationCaseDetail, error) {
+	return c.workflowFor(workstreamID...).GetCaseHistory(ctx, caseID)
 }

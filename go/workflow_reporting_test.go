@@ -380,3 +380,20 @@ func TestWorkflowReportingPreservesAPIErrorWithoutRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "same-event", receipt.ReceiptID)
 }
+
+func TestWorkflowReceiptRequiresWorkstreamScope(t *testing.T) {
+	client, _ := newWorkflowTestClient(t, []operon.Token{{AccessToken: "token"}}, []workflowExchange{
+		{
+			method: http.MethodGet, uri: "/v2/workstreams/explicit%2Fscope/receipts/receipt%2F1", token: "token",
+			status: http.StatusOK, response: `{"receiptId":"receipt/1","status":"published"}`,
+		},
+	})
+	ctx := t.Context()
+	result, err := client.GetObservationReceipt(ctx, "receipt/1", "  ")
+	require.ErrorContains(t, err, "workstream ID is required")
+	require.Nil(t, result)
+	result, err = client.GetObservationReceipt(ctx, "receipt/1", "", " explicit/scope ")
+	require.NoError(t, err)
+	require.Equal(t, "receipt/1", result.ReceiptID)
+	require.Equal(t, operon.ObservationPublished, result.Status)
+}

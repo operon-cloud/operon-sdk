@@ -2,6 +2,16 @@
 
 All notable SDK changes are documented in this file.
 
+## Go v2.0.0 workflow routing update - 2026-12-07
+
+- Existing Go submission, configuration, receipt, case, and resource helpers
+  now use the V2 workflow routes. Session validation and the default heartbeat
+  also use V2.
+- `client.Workstream()` now supports listing cases and resources, reading case
+  history, and looking up a case by its Operon ID or the customer's correlation ID.
+- Install with `go get github.com/operon-cloud/operon-sdk/go/v2@go-sdk-v2.0.0-workflow-routing`.
+  The SDK reports `v2.0.0`. The original Go module tag retains its published checksum.
+
 ## Go v2.0.0 - 2026-12-07
 
 - Install with `go get github.com/operon-cloud/operon-sdk/go/v2@v2.0.0`.

@@ -12,12 +12,18 @@ import (
 
 // WorkstreamClient reports and reads workflow activity in the Workstream scoped to the credential.
 type WorkstreamClient struct {
-	client *Client
+	client             *Client
+	workstreamOverride string
 }
 
 // Workstream returns a workflow client that shares this client's credentials and transport.
 func (c *Client) Workstream() *WorkstreamClient {
 	return &WorkstreamClient{client: c}
+}
+
+func (c *Client) workflowFor(workstreamID ...string) *WorkstreamClient {
+	// A missing override defers resolution to the current token on each request.
+	return &WorkstreamClient{client: c, workstreamOverride: firstNonEmpty(workstreamID...)}
 }
 
 // Movement reports that a case entered a state identified by StateCode or StateID.
@@ -93,6 +99,10 @@ func (c *WorkstreamClient) ReportMovement(ctx context.Context, movement Movement
 		Movement
 		Tags []string `json:"tags,omitempty"`
 	}{Movement: movement, Tags: tags}
+	return c.reportMovement(ctx, body)
+}
+
+func (c *WorkstreamClient) reportMovement(ctx context.Context, body any) (*Receipt, error) {
 	return workstreamRequest[Receipt](ctx, c, http.MethodPost, "movements", body)
 }
 
@@ -102,6 +112,10 @@ func (c *WorkstreamClient) ReportAssignment(ctx context.Context, assignment Assi
 		Assignment
 		Tags []string `json:"tags,omitempty"`
 	}{Assignment: assignment, Tags: tags}
+	return c.reportAssignment(ctx, body)
+}
+
+func (c *WorkstreamClient) reportAssignment(ctx context.Context, body any) (*Receipt, error) {
 	return workstreamRequest[Receipt](ctx, c, http.MethodPost, "assignments", body)
 }
 
@@ -111,6 +125,10 @@ func (c *WorkstreamClient) ReportDecision(ctx context.Context, decision Decision
 		Decision
 		Tags []string `json:"tags,omitempty"`
 	}{Decision: decision, Tags: tags}
+	return c.reportDecision(ctx, body)
+}
+
+func (c *WorkstreamClient) reportDecision(ctx context.Context, body any) (*Receipt, error) {
 	return workstreamRequest[Receipt](ctx, c, http.MethodPost, "decisions", body)
 }
 
@@ -127,7 +145,7 @@ func workstreamRequest[T any](ctx context.Context, c *WorkstreamClient, method, 
 	if err != nil {
 		return nil, err
 	}
-	workstreamID, err := resolveWorkstreamIDWithDefault(token.WorkstreamID)
+	workstreamID, err := resolveWorkstreamIDWithDefault(token.WorkstreamID, c.workstreamOverride)
 	if err != nil {
 		return nil, err
 	}

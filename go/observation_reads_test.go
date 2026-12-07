@@ -1,6 +1,7 @@
 package operon_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -16,10 +17,10 @@ import (
 
 func TestObservationReadContracts(t *testing.T) {
 	const (
-		prefix  = "/gateway/client-api/v1/workstreams/stream%2Fdemo/"
-		caseID  = "case+field &value=9# café"
-		query   = "?caseId=case%2Bfield+%26value%3D9%23+caf%C3%A9"
-		current = `{"id":"case+field &value=9# café","correlationId":"source-case","state":"In review",
+		prefix   = "/gateway/client-api/v2/workstreams/stream%2Fdemo/"
+		caseID   = "case+field &value=9# café"
+		casePath = "cases/case+field%20&value=9%23%20caf%C3%A9"
+		current  = `{"id":"case+field &value=9# café","correlationId":"source-case","state":"In review",
 			"lastKnownStateId":"state-1","lastKnownStateCode":"REVIEW","lastKnownStateLabel":"In review",
 			"systemId":"participant-1","systemCode":"did:example:um","systemName":"UM",
 			"queueResourceId":"resource-queue","assigneeResourceId":null,"lastActivityAt":"2026-12-04T17:06:23Z"}`
@@ -49,13 +50,13 @@ func TestObservationReadContracts(t *testing.T) {
 		"sub": "m2m:test-client", "workstream_id": "stream/demo", "api_capabilities": []string{"observations"},
 	})
 	responses := map[string]string{
-		prefix + "observation-resources": `{"resources":[
+		prefix + "resources": `{"resources":[
 			{"resourceId":"resource-queue","externalId":"queue-1","externalSource":"UM","displayName":"Review queue"},
 			{"resourceId":"resource-user","externalId":"reviewer-1"}]}`,
-		prefix + "observation-cases":                  `{"cases":[` + current + `,` + previous + `,` + unknown + `]}`,
-		prefix + "observation-cases" + query:          `{"cases":[` + current + `]}`,
-		prefix + "observation-cases?caseId=unmatched": `{"cases":[]}`,
-		prefix + "observation-cases/history" + query:  history,
+		prefix + "cases":               `{"cases":[` + current + `,` + previous + `,` + unknown + `]}`,
+		prefix + casePath:              current,
+		prefix + "cases/lookup":        current,
+		prefix + casePath + "/history": history,
 	}
 	var tokenCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -67,9 +68,22 @@ func TestObservationReadContracts(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(tokenResponse{AccessToken: token, TokenType: "Bearer", ExpiresIn: 300})
 			return
 		}
-		assert.Equal(t, http.MethodGet, r.Method)
 		assert.Equal(t, "Bearer "+token, r.Header.Get("Authorization"))
-		assert.Zero(t, r.ContentLength)
+		if r.URL.RequestURI() == prefix+"cases/lookup" {
+			assert.Equal(t, http.MethodPost, r.Method)
+			assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"correlationId":"source-case"}`, string(body))
+		} else {
+			assert.Equal(t, http.MethodGet, r.Method)
+			assert.Zero(t, r.ContentLength)
+		}
+		if r.URL.RequestURI() == prefix+"cases/unmatched" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"code":"NOT_FOUND","message":"Case not found","request_id":"req-missing"}`)
+			return
+		}
 		body, ok := responses[r.URL.RequestURI()]
 		if !assert.True(t, ok, "unexpected request %s", r.URL.RequestURI()) {
 			w.WriteHeader(http.StatusNotFound)
@@ -158,6 +172,22 @@ func TestObservationReadContracts(t *testing.T) {
 	require.True(t, historic.Timestamp.Before(movement.Timestamp))
 	require.True(t, movement.Timestamp.Before(assignment.Timestamp))
 	require.True(t, assignment.Timestamp.Before(decision.Timestamp))
+	ws := client.Workstream()
+	wsResources, err := ws.ListResources(ctx)
+	require.NoError(t, err)
+	require.Equal(t, resources, wsResources)
+	wsCases, err := ws.ListCases(ctx)
+	require.NoError(t, err)
+	require.Equal(t, cases, wsCases)
+	wsCase, err := ws.GetCase(ctx, caseID)
+	require.NoError(t, err)
+	require.Equal(t, found, wsCase)
+	byCorrelation, err := ws.LookupCaseByCorrelationID(ctx, "source-case")
+	require.NoError(t, err)
+	require.Equal(t, found, byCorrelation)
+	wsDetail, err := ws.GetCaseHistory(ctx, caseID)
+	require.NoError(t, err)
+	require.Equal(t, detail, wsDetail)
 	require.Equal(t, int32(1), tokenCalls.Load())
 }
 
@@ -174,7 +204,7 @@ func TestObservationHistoryPreservesAPIErrors(t *testing.T) {
 		t.Run(tc.code, func(t *testing.T) {
 			provider := &rotatingTokenProvider{tokens: []operon.Token{{AccessToken: "bearer", WorkstreamID: "ws"}}}
 			client, cleanup := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-				assert.Equal(t, "/v1/workstreams/"+tc.rawPath+"/observation-cases/history?caseId="+tc.caseID, r.URL.RequestURI())
+				assert.Equal(t, "/v2/workstreams/"+tc.rawPath+"/cases/"+tc.caseID+"/history", r.URL.RequestURI())
 				assert.Equal(t, "Bearer bearer", r.Header.Get("Authorization"))
 				w.WriteHeader(tc.status)
 				_ = json.NewEncoder(w).Encode(map[string]string{"code": tc.code, "message": tc.message, "request_id": "req-history"})
@@ -191,4 +221,87 @@ func TestObservationHistoryPreservesAPIErrors(t *testing.T) {
 			require.Equal(t, "req-history", apiErr.RequestID)
 		})
 	}
+}
+
+func TestCaseLookupsPreserveAPIErrors(t *testing.T) {
+	const correlationID = "source/Exact+ID ?#&"
+	for _, tc := range []struct {
+		name, method, path, code, message string
+		status                            int
+		call                              func(context.Context, *operon.Client) (*operon.ObservationCaseSummary, error)
+	}{
+		{"platform Case missing", http.MethodGet, "ws/cases/missing", "NOT_FOUND", "Case not found", 404,
+			func(ctx context.Context, c *operon.Client) (*operon.ObservationCaseSummary, error) {
+				return c.Workstream().GetCase(ctx, "missing")
+			}},
+		{"correlation missing", http.MethodPost, "ws/cases/lookup", "NOT_FOUND", "Case not found", 404,
+			func(ctx context.Context, c *operon.Client) (*operon.ObservationCaseSummary, error) {
+				return c.Workstream().LookupCaseByCorrelationID(ctx, correlationID)
+			}},
+		{"legacy workstream missing", http.MethodGet, "other%20stream/cases/literal%252Fid", "NOT_FOUND", "Requested resource was not found", 404,
+			func(ctx context.Context, c *operon.Client) (*operon.ObservationCaseSummary, error) {
+				return c.GetObservationCase(ctx, "literal%2Fid", "other stream")
+			}},
+		{"legacy wrong mode", http.MethodGet, "ws/cases/case-1", "OBSERVATION_MODE_REQUIRED", "This workstream does not use Observation mode", 409,
+			func(ctx context.Context, c *operon.Client) (*operon.ObservationCaseSummary, error) {
+				return c.GetObservationCase(ctx, "case-1")
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &rotatingTokenProvider{tokens: []operon.Token{{AccessToken: "bearer", WorkstreamID: "ws"}}}
+			client, cleanup := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, tc.method, r.Method)
+				assert.Equal(t, "/v2/workstreams/"+tc.path, r.URL.RequestURI())
+				if tc.method == http.MethodPost {
+					body, err := io.ReadAll(r.Body)
+					require.NoError(t, err)
+					assert.JSONEq(t, `{"correlationId":"source/Exact+ID ?#&"}`, string(body))
+				}
+				w.WriteHeader(tc.status)
+				_ = json.NewEncoder(w).Encode(map[string]string{"code": tc.code, "message": tc.message, "request_id": "req-error"})
+			}, operon.Config{TokenProvider: provider})
+			defer cleanup()
+			result, err := tc.call(t.Context(), client)
+			require.Nil(t, result)
+			var apiErr *operon.APIError
+			require.ErrorAs(t, err, &apiErr)
+			require.Equal(t, &operon.APIError{StatusCode: tc.status, Code: tc.code, Message: tc.message, RequestID: "req-error"}, apiErr)
+		})
+	}
+}
+
+func TestWorkflowReadsRejectEmptyCasePaths(t *testing.T) {
+	client, cleanup := newTestClient(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("invalid Case path sent a request")
+	}, operon.Config{TokenProvider: &rotatingTokenProvider{tokens: []operon.Token{{AccessToken: "bearer", WorkstreamID: "ws"}}}})
+	defer cleanup()
+
+	for _, id := range []string{"", "  ", ".", ".."} {
+		_, err := client.Workstream().GetCase(t.Context(), id)
+		require.Error(t, err)
+		_, err = client.Workstream().GetCaseHistory(t.Context(), id)
+		require.Error(t, err)
+	}
+}
+
+func TestLegacyReadListOverrides(t *testing.T) {
+	client, cleanup := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		switch r.URL.RequestURI() {
+		case "/v2/workstreams/other%20stream/resources":
+			_, _ = io.WriteString(w, `{"resources":[]}`)
+		case "/v2/workstreams/other%20stream/cases":
+			_, _ = io.WriteString(w, `{"cases":[]}`)
+		default:
+			t.Errorf("unexpected request: %s", r.URL.RequestURI())
+		}
+	}, operon.Config{TokenProvider: &rotatingTokenProvider{tokens: []operon.Token{{AccessToken: "bearer", WorkstreamID: "ws"}}}})
+	defer cleanup()
+
+	resources, err := client.ListObservationResources(t.Context(), "other stream")
+	require.NoError(t, err)
+	require.Equal(t, []operon.ObservationResource{}, resources)
+	cases, err := client.ListObservationCases(t.Context(), "other stream")
+	require.NoError(t, err)
+	require.Equal(t, []operon.ObservationCaseSummary{}, cases)
 }

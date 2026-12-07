@@ -26,10 +26,10 @@ func TestValidateSessionSuccess(t *testing.T) {
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != "Bearer "+pat {
-			t.Fatalf("expected Authorization header, got %q", got)
+			t.Errorf("expected Authorization header, got %q", got)
 		}
-		if r.URL.Path != "/v1/session/validate" {
-			t.Fatalf("unexpected path %s", r.URL.Path)
+		if r.Method != http.MethodGet || r.URL.RequestURI() != "/client-api/v2/session/validate" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.RequestURI())
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
@@ -44,7 +44,7 @@ func TestValidateSessionSuccess(t *testing.T) {
 	defer server.Close()
 
 	info, err := ValidateSession(context.Background(), SessionValidationConfig{
-		BaseURL:    server.URL,
+		BaseURL:    server.URL + "/client-api/",
 		HTTPClient: server.Client(),
 	}, pat)
 	if err != nil {
@@ -53,6 +53,10 @@ func TestValidateSessionSuccess(t *testing.T) {
 
 	if info.UserID != "user-123" || info.CustomerID != "cust-123" {
 		t.Fatalf("unexpected session info: %#v", info)
+	}
+	if info.Email != "demo@operon.cloud" || info.Name != "Demo User" ||
+		len(info.Roles) != 1 || info.Roles[0] != "sandbox" || info.FeatureFlags["demo"] != true {
+		t.Fatalf("unexpected session profile: %#v", info)
 	}
 	if info.WorkstreamID != "chnl-123" || info.ParticipantDID != "did:operon:demo" {
 		t.Fatalf("expected workstream and DID from claims, got %#v", info)

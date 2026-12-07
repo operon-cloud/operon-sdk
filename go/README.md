@@ -7,14 +7,15 @@ already has.
 
 ## Installation
 
-From your application's Go module, install version 2.0.0:
+From your application's Go module, install the v2.0.0 workflow routing update.
 
 ```bash
-go get github.com/operon-cloud/operon-sdk/go/v2@v2.0.0
+go get github.com/operon-cloud/operon-sdk/go/v2@go-sdk-v2.0.0-workflow-routing
 ```
 
-Use `github.com/operon-cloud/operon-sdk/go/v2` for imports, including when
-upgrading an application from v1.
+Go records this revision as a pseudo-version in `go.mod`. The original
+`@v2.0.0` still installs the initial release. Use
+`github.com/operon-cloud/operon-sdk/go/v2` for imports.
 
 ## Report case activity
 
