@@ -380,6 +380,7 @@ class ParticipantSummary(BaseModel):
     customer_id: str = Field(default="", alias="customerId")
     workstream_id: str = Field(default="", alias="workstreamId")
     workstream_name: str = Field(default="", alias="workstreamName")
+    state_ids: Optional[List[str]] = Field(default=None, alias="stateIds")
 
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
@@ -440,6 +441,7 @@ class WorkstreamParticipant(BaseModel):
     customer_id: str = Field(default="", alias="customerId")
     workstream_id: str = Field(default="", alias="workstreamId")
     workstream_name: str = Field(default="", alias="workstreamName")
+    state_ids: Optional[List[str]] = Field(default=None, alias="stateIds")
     tags: List[str] = Field(default_factory=list)
     created_at: Optional[datetime] = Field(default=None, alias="createdAt")
     updated_at: Optional[datetime] = Field(default=None, alias="updatedAt")

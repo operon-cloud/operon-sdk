@@ -216,7 +216,7 @@ public final class Config {
         if (!trimmed.isEmpty()) {
             return sanitizeUrl(trimmed);
         }
-        return baseUrl + "/v1/session/heartbeat";
+        return baseUrl + "/v2/session/heartbeat";
     }
 
     public String getBaseUrl() {

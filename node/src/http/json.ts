@@ -6,6 +6,7 @@ export interface JsonRequestOptions {
   path: string;
   token?: string;
   body?: unknown;
+  serializedBody?: string;
   signal?: AbortSignal;
 }
 
@@ -30,9 +31,8 @@ export async function jsonRequest(
   });
 
   let payload: BodyInit | null = null;
-  if (options.body !== undefined && options.body !== null) {
-    const serialized = JSON.stringify(options.body);
-    payload = serialized;
+  if (options.serializedBody !== undefined || (options.body !== undefined && options.body !== null)) {
+    payload = options.serializedBody ?? JSON.stringify(options.body);
     headers.set('Content-Type', 'application/json');
   }
 

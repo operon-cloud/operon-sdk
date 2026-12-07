@@ -242,7 +242,7 @@ describe('PAT and Session helpers', () => {
 
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      if (url === `${BASE_URL}/v1/session/validate`) {
+      if (url === `${BASE_URL}/v2/session/validate`) {
         return buildResponse({
           user_id: 'user-1',
           email: 'user@example.com',

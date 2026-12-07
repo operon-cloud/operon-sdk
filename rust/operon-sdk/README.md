@@ -1,33 +1,64 @@
 # Operon Rust SDK
 
-Rust 1.75+ client for Operon transaction, Workstream, and signature APIs.
+Use the Rust SDK to report when a request changes state, changes ownership,
+or receives a decision. Operon groups those events into a Case using the ID
+your application already has.
 
 ## Installation
 
-Add the SDK and Tokio for the runnable quickstart:
+For local development, add the 2.0.0 crate as a path dependency. Adjust the
+path to your checkout:
 
 ```toml
 [dependencies]
-operon-sdk = "1.5.0"
+operon-sdk = { path = "../operon-sdk/rust/operon-sdk" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-## Complete quickstart
+Once 2.0.0 is available on crates.io, use `operon-sdk = "2.0.0"`. The workflow
+examples require a gateway with workflow API v2 enabled.
 
-See
-[Reuse one client and submit in the Console guide](https://console.operon.cloud/getting-started-guide#sdk-integration)
-for the setup and lifecycle behind this example.
+## Report case activity
 
-Set `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`, then put both blocks below in
-the same Rust source file.
+In Console, create a Workstream M2M client for your Observation Workstream.
+Enable **Observations** and associate your integration's source DID. Set
+`OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET` in your application's environment.
+Reuse one `OperonClient` and access the credential's Workstream through
+`client.workstream()`.
 
-### 1. Create one reusable client
+The [customer workbook](https://github.com/operon-cloud/operon-sdk/blob/main/examples/request-review-four-tabs.xlsx)
+and SDK examples use the same case and event identifiers. The examples follow
+selected rows for `REQ-001`, using fictional names and adapting the workbook's
+self-assignment into a handoff between two people.
+
+| Workbook tab | Rust call | What to carry over |
+| --- | --- | --- |
+| Cases | `create_case` | Join `case_id` and `tags` to the first Movement for that case. |
+| Movements | `create_case` for the opening row, then `report_movement` | Destination state and optional movement reason, each with its code and name. |
+| Assignments | `report_assignment` | Queue and assignee operations, with destination IDs and names for each set. |
+| Decisions | `report_decision` | Decision code and name, plus reason code and name when supplied. |
+
+Every report requires your application's case ID (`case_correlation_id`) and
+event timestamp (`occurred_at`). These correspond to `case_id` and `timestamp`
+on the three event tabs. Map `event_id` to `event_correlation_id` when available.
+If you leave it as `None` or pass an empty string, Operon generates an ID and
+returns it in `receipt.source_event_id`. Repeating a report without an event ID
+generates another ID, even for the same case and timestamp.
+Map `actor_id` and `actor_name` to `actor_external_id` and `actor_name`. Use
+`None` for a blank `active_time_seconds` cell and `Some(0)` for a measured zero.
+
+### Open a case
+
+In the workbook, Maya Patel opens `REQ-001` in Draft. Send the opening
+Movement `REQ-001-0001` with the two Case tags. You can report new actor IDs
+on the first event. The optional name records the source display name at that
+time.
 
 ```rust,no_run
 use std::error::Error;
 
-use operon_sdk::models::TransactionRequest;
-use operon_sdk::{OperonClient, OperonConfig, OperonError};
+use operon_sdk::models::{Movement, WorkflowEvent};
+use operon_sdk::{OperonClient, OperonConfig};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -36,241 +67,178 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .client_secret(std::env::var("OPERON_CLIENT_SECRET")?)
         .build()?;
     let client = OperonClient::new(config)?;
-    client.init().await?;
+    let workstream = client.workstream();
 
-    let result = submit_claim_review(&client).await;
+    let opening = workstream.create_case(
+        &Movement {
+            event: WorkflowEvent {
+                event_correlation_id: Some("REQ-001-0001".into()),
+                case_correlation_id: "REQ-001".into(),
+                occurred_at: "2026-11-25T21:14:27.815824798Z".parse()?,
+                actor_external_id: Some("sandbox-requester".into()),
+                actor_name: Some("Maya Patel".into()),
+                ..Default::default()
+            },
+            state_code: Some("DRAFT".into()),
+            state_name: Some("Draft".into()),
+            ..Default::default()
+        },
+        &["lineOfBusiness:Services", "customerCategory:Enterprise"],
+    ).await?;
+
+    println!("{}", opening.receipt_id);
     client.close().await;
-    result?;
     Ok(())
 }
 ```
 
-### 2. Submit transactions with the reusable client
+Publication creates the Case for a new source case ID. For an existing Case,
+it adds the Movement to that Case. Tags are `name:value` strings and merge
+into the Case. Matching ignores letter case across the full pair, so
+different values can share a name. An empty tag slice preserves existing tags.
 
-Call this operation whenever work is completed; do not construct another
-`OperonClient` inside it.
+### Report case activities as observations
 
-```rust,no_run
-async fn submit_claim_review(client: &OperonClient) -> Result<(), OperonError> {
-    let workstream = client.get_workstream(None).await?;
-    let state = workstream
-        .find_state_by_source_code("READY_FOR_REVIEW")
-        .ok_or_else(|| OperonError::validation("state mapping not configured"))?;
+Add these examples to `main` before `client.close().await`. A movement records
+which state the case entered. An assignment records a change to its queue or
+assignee. A decision records an outcome for the case or an item within it.
 
-    let catalog = client.get_workstream_interactions(None).await?;
-    let interaction = catalog
-        .find_interaction_by_source_code("CLAIM_REVIEWED")
-        .ok_or_else(|| OperonError::validation("interaction mapping not configured"))?;
+#### Movement
 
-    let request = TransactionRequest::new("case-123", interaction.id.clone())?
-        .with_state_id(state.id.clone())
-        .with_state_label(state.name.clone())
-        .with_active_time_seconds(37)
-        .with_payload_bytes(br#"{"caseId":"case-123"}"#);
+Maya Patel moves the request into review. The source in this example has no
+event ID for the movement.
 
-    let transaction = client.submit_transaction(request).await?;
-    println!("{}", transaction.id);
-    Ok(())
-}
+```rust
+let movement = workstream.report_movement(
+    &Movement {
+        event: WorkflowEvent {
+            case_correlation_id: "REQ-001".into(),
+            occurred_at: "2026-11-27T13:53:17.352552827Z".parse()?,
+            actor_external_id: Some("sandbox-requester".into()),
+            actor_name: Some("Maya Patel".into()),
+            ..Default::default()
+        },
+        state_code: Some("IN_REVIEW".into()),
+        state_name: Some("In Review".into()),
+        ..Default::default()
+    },
+    &[],
+).await?;
+
+println!("{}", movement.source_event_id);
 ```
 
-Passing `None` to the Workstream and catalog methods uses the authenticated
-token's Workstream context; `Some(workstream_id)` is an explicit override. The
-single client remains alive from initialization through submission. The
-standalone example preserves any SDK error until after `close().await` completes
-cleanup. Rust `close` returns `()`, so there is no cleanup error to overwrite the
-operation result.
+#### Assignment
 
-## Authentication
+Daniel Brooks assigns the case to Elena Ruiz. Daniel is the actor because he
+makes the change. Elena is the assignee because she receives the work.
+The queue stays the same.
 
-External integrations use Operon-issued client credentials. The SDK exchanges
-them for short-lived access tokens and manages renewal. Store credentials in a
-server-side secret manager; never embed them in browser or mobile code.
-Create the scoped M2M client as described in
-[Activate and connect](https://console.operon.cloud/getting-started-guide#activate-and-connect).
+```rust
+use operon_sdk::models::{Assignment, AssignmentOperation};
 
-## Client lifecycle
-
-Create one `OperonClient` per Operon credential configuration and reuse it for
-the application lifetime. Call `init` once during startup to surface
-authentication errors early. Client operations also initialize lazily, so do
-not create or initialize a client for every request or transaction. The client
-caches and renews access tokens automatically. Call `close` once during
-application shutdown. Store the client in shared application state so handlers
-and warm serverless invocations can reuse it; use separate clients for separate
-credential sets.
-
-## Cookbook
-
-These recipes assume an initialized `client`.
-
-### Resolve state and interaction code names to platform IDs
-
-Configure and maintain these mappings using
-[Source Codes in the Console guide](https://console.operon.cloud/getting-started-guide#source-codes).
-
-Use configured `source_code` code names to discover the current Operon platform
-IDs. States are included in the Workstream response; interactions are returned
-by a separate catalog call. Refresh both when administrator-managed
-configuration can change.
-
-```rust,ignore
-let workstream = client.get_workstream(None).await?;
-let state = workstream
-    .find_state_by_source_code("READY_FOR_REVIEW")
-    .ok_or_else(|| OperonError::validation("state mapping not configured"))?;
-
-let catalog = client.get_workstream_interactions(None).await?;
-let interaction = catalog
-    .find_interaction_by_source_code("CLAIM_REVIEWED")
-    .ok_or_else(|| OperonError::validation("interaction mapping not configured"))?;
+workstream.report_assignment(
+    &Assignment {
+        event: WorkflowEvent {
+            event_correlation_id: Some("REQ-001-0006".into()),
+            case_correlation_id: "REQ-001".into(),
+            occurred_at: "2026-11-27T13:53:17.352552827Z".parse()?,
+            actor_external_id: Some("review-coordinator-17".into()),
+            actor_name: Some("Daniel Brooks".into()),
+            ..Default::default()
+        },
+        assignee_operation: Some(AssignmentOperation::Set),
+        assignee_external_id: Some("sandbox-reviewer".into()),
+        assignee_name: Some("Elena Ruiz".into()),
+        ..Default::default()
+    },
+    &[],
+).await?;
 ```
 
-The returned `state_id` and `interaction_id` values are the current platform IDs
-to submit. Cloned Workstreams can retain code names while receiving different
-generated IDs, so refresh after administrative changes and fail clearly instead
-of using a stale fallback. The interaction fetch returns the complete current
-catalog.
+For a queue set, supply `queue_operation: Some(AssignmentOperation::Set)`,
+the queue's `queue_external_id`, and its optional `queue_name`. For a clear,
+use `AssignmentOperation::Clear` and leave both IDs and the name unset for the
+role. Omitting an operation keeps the current value. You can use a new name
+for the same ID in a later report. Earlier events keep the name recorded at
+the time.
 
-### Submit using platform ID values
+#### Decision
 
-Use this when your integration configuration already stores the current
-Workstream's Operon-generated state and interaction platform IDs. Do not place
-state or interaction code names in the ID fields.
+Elena Ruiz approves the request. The workbook has blank reason fields for
+this decision.
 
-```rust,ignore
-let platform_state_id = "state-id-from-operon";
-let platform_interaction_id = "interaction-id-from-operon";
+```rust
+use operon_sdk::models::Decision;
 
-let request = TransactionRequest::new("case-123", platform_interaction_id)?
-    .with_state_id(platform_state_id)
-    .with_active_time_seconds(37)
-    .with_payload_bytes(br#"{"caseId":"case-123"}"#);
+let decision = Decision {
+    event: WorkflowEvent {
+        event_correlation_id: Some("REQ-001-0007".into()),
+        case_correlation_id: "REQ-001".into(),
+        occurred_at: "2026-11-28T05:38:11.074589644Z".parse()?,
+        actor_external_id: Some("sandbox-reviewer".into()),
+        actor_name: Some("Elena Ruiz".into()),
+        ..Default::default()
+    },
+    decision_code: Some("APPROVED".into()),
+    decision_name: Some("Approved".into()),
+    ..Default::default()
+};
 
-let transaction = client.submit_transaction(request).await?;
-println!("{}", transaction.id);
+workstream.report_decision(&decision, &[]).await?;
 ```
 
-This skips code-name lookup and submits the platform ID values directly. The
-integration is responsible for keeping stored IDs aligned with the intended
-Workstream configuration.
+### Add case tags later
 
-### Fetch and filter Workstream states
+If a later event establishes a tag, include it when you report that event.
+For example, if the decision identifies an expedited request, use
+`workstream.report_decision(&decision, &["priority:expedited"]).await?`
+as its submission call. Movement and assignment reports accept the same
+tag argument.
 
-The state catalog is part of the Workstream response; there is no separate
-state-catalog request.
+### Read configuration, receipts, and cases
 
-```rust,ignore
-let workstream = client.get_workstream(None).await?;
-for state in workstream.active_states() {
-    println!("{} {}", state.id, state.name);
-}
-```
+Call `get_configuration()` for the Workstream's name, capture settings,
+states, systems, movement reasons, decision types, decision reasons, and
+resources. Use source codes or saved catalog IDs. Call
+`configuration.states_for_system(system_id)` for a system's mapped states.
+Use `actor_resource_id`, `queue_resource_id`, or `assignee_resource_id` to
+select a saved Operon resource from `configuration.resources` or
+`list_resources()`. Choose one ID per role. The optional display name works
+with either ID.
 
-`active_states` filters locally and preserves Workstream order. Fetch the
-Workstream again when state configuration may have changed.
+A receipt acknowledges that Operon queued the event for publication.
+Call `get_receipt(&receipt.receipt_id)` while the receipt is available to
+check its status. Failed receipts include a failure code.
+`receipt.case_id` carries the platform Case ID when available, and
+`receipt.case_correlation_id` carries the source case ID. The receipt can
+expire after publication.
 
-### Fetch and filter Workstream interactions
+Use `lookup_case_by_correlation_id("REQ-001")` to find the published Case by
+your source ID, or `get_case(case_id)` when you have the platform ID.
+`list_cases()` returns up to ten Cases ordered by latest activity.
+Pass the platform ID to `get_case_history(case_id)` to read the full event
+history.
 
-Use the interaction catalog to select movement-type interactions for distinct application behavior.
+## Authentication and lifecycle
 
-```rust,ignore
-use operon_sdk::models::INTERACTION_TYPE_MOVEMENT;
+The SDK exchanges server-side client credentials for short-lived access tokens
+and manages renewal. Store credentials in a server-side secret manager.
+See [Activate and connect](https://console.operon.cloud/getting-started-guide#activate-and-connect)
+for scoped credential setup.
 
-let movements: Vec<_> = client
-    .get_workstream_interactions(None)
-    .await?
-    .interactions
-    .into_iter()
-    .filter(|interaction| {
-        interaction.r#type.as_deref() == Some(INTERACTION_TYPE_MOVEMENT)
-    })
-    .collect();
-```
-
-`movements` contains every fetched movement interaction for the selected
-Workstream. Filtering is client-side and does not establish membership or
-submission eligibility.
-
-### Fetch Workstream participants
-
-Use the participant catalog when you need to inspect configured participant IDs and DIDs.
-
-```rust,ignore
-let participants = client.get_workstream_participants(None).await?;
-for participant in participants.participants {
-    println!("{} {}", participant.id, participant.did);
-}
-```
-
-Each returned item exposes its server-provided ID and DID for application
-selection. Do not invent a participant identity or infer a DID without
-resolving the returned catalog data.
-
-### Generate and validate signatures
-
-Use signature headers to authenticate the exact canonical payload bytes without submitting a transaction.
-
-```rust,ignore
-let payload = br#"{"caseId":"case-123"}"#;
-let headers = client.generate_signature_headers(payload, None).await?;
-let validation = client.validate_signature_headers(payload, &headers).await?;
-println!("{}", validation.status);
-```
-
-Validation first compares the supplied payload hash with a locally computed
-SHA-256 hash, then calls the remote Operon signature-verification endpoint with
-the payload bytes and signature headers. The bytes must remain identical
-because whitespace or serialization changes the hash; neither operation
-submits a transaction.
-
-## Lookup and submission behavior
-
-`find_state_by_source_code` and `find_interaction_by_source_code` trim the input
-and configured catalog values, compare case-insensitively, and return the first
-match. Lookup does not filter by status: active, inactive, archived, missing,
-and future status values remain discoverable. Blank or unknown source codes
-return `None`.
-
-The interaction fetch returns the complete catalog at fetch time. `sourceCode`
-is discovery metadata and is never a `TransactionRequest` or transaction JSON
-field; only resolved platform state and interaction IDs are submitted.
-Successful lookup does not bypass server-side Workstream membership, ownership,
-or eligibility checks because the server remains authoritative.
-
-Administrators can change or clear mappings, so refresh catalogs after those
-changes and fail clearly instead of silently using a stale ID. Direct-ID
-submission remains supported when the integration stores current platform IDs
-for the intended Workstream.
-
-When payload bytes are supplied, the SDK computes their SHA-256 hash locally;
-transaction submission sends only `payloadHash`, not the payload bytes.
-Signature validation is a separate operation that sends those bytes to the
-remote verification endpoint after its local hash check. Active time must be
-non-negative.
-
-## API summary
-
-- `OperonConfig::builder`, `OperonClient::new`, `init`, `get_workstream`,
-  `get_workstream_interactions`, `get_workstream_participants`,
-  `submit_transaction`, and `close` are the primary client APIs.
-- `find_state_by_source_code` and `find_interaction_by_source_code` resolve
-  discovery metadata to platform IDs.
-- `generate_signature_headers` and `validate_signature_headers` create and
-  verify Operon signature headers over bytes.
+Create one `OperonClient` per credential configuration. Call `init().await`
+at startup to surface authentication errors early, or let the first report
+initialize the client. Call `close().await` when the application shuts down.
 
 ## Development and packaging
 
-Run the package checks from `rust/operon-sdk`:
+From the crate directory, `rust/operon-sdk/`:
 
 ```bash
-cargo fmt --check
 cargo test --locked
 cargo clippy --locked -- -D warnings
 cargo package --locked
 ```
-
-The crate is released as `operon-sdk = "1.5.0"`. `cargo package` builds a local
-package archive for inspection; it does not publish the crate.
 
 Licensed under MIT.

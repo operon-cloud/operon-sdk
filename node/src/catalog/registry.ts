@@ -27,6 +27,7 @@ export interface ParticipantMetadata {
   customerId?: string;
   workstreamId?: string;
   workstreamName?: string;
+  stateIds?: string[];
 }
 
 /**
@@ -55,7 +56,10 @@ export class Registry {
       if (!item.id) {
         continue;
       }
-      this.participants.set(item.id, { ...item });
+      this.participants.set(item.id, {
+        ...item,
+        stateIds: item.stateIds ? [...item.stateIds] : undefined,
+      });
     }
   }
 
@@ -101,6 +105,7 @@ export class Registry {
       workstreamId: item.workstreamId,
       channelId: item.workstreamId,
       workstreamName: item.workstreamName,
+      stateIds: item.stateIds ? [...item.stateIds] : undefined,
     }));
   }
 }

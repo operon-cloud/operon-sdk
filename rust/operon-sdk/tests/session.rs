@@ -15,7 +15,7 @@ async fn validate_session_merges_pat_claims_and_api_payload() {
     let server = MockServer::start().await;
 
     Mock::given(method("GET"))
-        .and(path("/v1/session/validate"))
+        .and(path("/v2/session/validate"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "user_id": "usr-1",
             "email": "user@example.com",

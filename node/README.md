@@ -1,87 +1,135 @@
 # Operon Node.js SDK
 
-TypeScript and JavaScript client for Operon transaction, Workstream, and
-signature APIs. Requires Node.js 20 or newer.
+Use the Node.js SDK to tell Operon what happens in your application. When a
+request arrives, you can record when work starts, who takes ownership, and
+what gets decided. Operon groups those events into a Case using the ID your
+application already has. Requires Node.js 20 or newer.
 
 ## Installation
 
+Build version 2.0.0 from this checkout, then install it from your application's
+directory.
+
 ```bash
-npm install @operoncloud/operon-sdk@1.5.0
+npm ci --prefix /path/to/operon-sdk/node
+npm run build --prefix /path/to/operon-sdk/node
+npm install /path/to/operon-sdk/node
 ```
 
-## Complete quickstart
+## Report case activity
 
-See
-[Reuse one client and submit in the Console guide](https://console.operon.cloud/getting-started-guide#sdk-integration)
-for the setup and lifecycle behind this example.
+In Console, create a Workstream M2M client for your Observation Workstream.
+Enable **Observations**, associate your integration's source DID, and set
+`OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`. Reuse one `OperonClient`
+across requests. `client.workstream()` uses the Workstream assigned to those
+credentials.
 
-This ESM TypeScript example separates application startup from transaction use.
+The [customer workbook](https://github.com/operon-cloud/operon-sdk/blob/main/examples/request-review-four-tabs.xlsx) uses the
+same case and event identifiers. The example follows selected rows for
+`REQ-001`. It uses fictional names and adapts the workbook's self-assignment
+into a handoff between two people.
 
-### 1. Create one reusable client
+| Workbook tab | SDK method | What to carry over |
+| --- | --- | --- |
+| Cases | `createCase` | Join `case_id` and `tags` to the first Movement. |
+| Movements | `createCase` for the first Movement, then `reportMovement` | Destination state and optional reason, each with its code and name. |
+| Assignments | `reportAssignment` | Queue and assignee operations, with the destination IDs and optional names for each set. |
+| Decisions | `reportDecision` | Decision code and name, plus a reason code and name when supplied. |
 
-```ts
-import {
-  OperonClient,
-  createConfig,
-  findWorkstreamInteractionBySourceCode,
-  findWorkstreamStateBySourceCode
-} from '@operoncloud/operon-sdk';
-
-const client = new OperonClient(
-  createConfig({
-    clientId: process.env.OPERON_CLIENT_ID!,
-    clientSecret: process.env.OPERON_CLIENT_SECRET!
-  })
-);
-
-await client.init();
-```
-
-### 2. Submit transactions with the reusable client
-
-Call this operation whenever work is completed; do not construct another
-`OperonClient` inside it.
+Every report uses your application's case ID (`caseCorrelationId`) and event
+timestamp (`occurredAt`). Pass the source's `event_id` as `eventCorrelationId`
+when available. If you omit it, Operon generates an ID and returns it in
+`receipt.sourceEventId`. Sending again without an event ID generates another
+ID. Use `actorExternalId` and `actorName` for `actor_id` and `actor_name`.
+Omit `activeTimeSeconds` for a blank duration, and pass `0` for a measured zero.
 
 ```ts
-async function submitClaimReview(client: OperonClient): Promise<void> {
-  const workstream = await client.getWorkstream();
-  const state = findWorkstreamStateBySourceCode(workstream, 'READY_FOR_REVIEW');
-  if (!state) {
-    throw new Error('state mapping not configured');
-  }
+import { OperonClient } from '@operoncloud/operon-sdk';
 
-  const interactions = await client.getWorkstreamInteractions();
-  const interaction = findWorkstreamInteractionBySourceCode(
-    interactions,
-    'CLAIM_REVIEWED'
-  );
-  if (!interaction) {
-    throw new Error('interaction mapping not configured');
-  }
-
-  const transaction = await client.submitTransaction({
-    correlationId: 'case-123',
-    interactionId: interaction.id,
-    stateId: state.id,
-    stateLabel: state.name,
-    activeTimeSeconds: 37,
-    payload: { caseId: 'case-123' }
-  });
-
-  console.log(transaction.id);
-}
+const client = new OperonClient({
+  clientId: process.env.OPERON_CLIENT_ID,
+  clientSecret: process.env.OPERON_CLIENT_SECRET,
+});
+const ws = client.workstream();
 
 try {
-  await submitClaimReview(client);
+  await client.init();
+
+  // Maya opens REQ-001 in Draft. Carry over its tags from the Cases tab.
+  const opening = await ws.createCase({
+    eventCorrelationId: 'REQ-001-0001',
+    caseCorrelationId: 'REQ-001',
+    occurredAt: '2026-11-25T21:14:27.815824798Z',
+    actorExternalId: 'sandbox-requester',
+    actorName: 'Maya Patel',
+    stateCode: 'DRAFT',
+    stateName: 'Draft',
+  }, ['lineOfBusiness:Services', 'customerCategory:Enterprise']);
+  console.log(opening.receiptId);
+
+  // Maya moves the request into review. This source has no event ID for the movement.
+  const movement = await ws.reportMovement({
+    caseCorrelationId: 'REQ-001',
+    occurredAt: '2026-11-27T13:53:17.352552827Z',
+    actorExternalId: 'sandbox-requester',
+    actorName: 'Maya Patel',
+    stateCode: 'IN_REVIEW',
+    stateName: 'In Review',
+  });
+  console.log(movement.sourceEventId);
+
+  // Daniel is the actor. Elena receives the work and the queue stays the same.
+  await ws.reportAssignment({
+    eventCorrelationId: 'REQ-001-0006',
+    caseCorrelationId: 'REQ-001',
+    occurredAt: '2026-11-27T13:53:17.352552827Z',
+    actorExternalId: 'review-coordinator-17',
+    actorName: 'Daniel Brooks',
+    assigneeOperation: 'set',
+    assigneeExternalId: 'sandbox-reviewer',
+    assigneeName: 'Elena Ruiz',
+  });
+
+  await ws.reportDecision({
+    eventCorrelationId: 'REQ-001-0007',
+    caseCorrelationId: 'REQ-001',
+    occurredAt: '2026-11-28T05:38:11.074589644Z',
+    actorExternalId: 'sandbox-reviewer',
+    actorName: 'Elena Ruiz',
+    decisionCode: 'APPROVED',
+    decisionName: 'Approved',
+  });
 } finally {
-  // In a long-running service, move this to the application shutdown hook.
   await client.close();
 }
 ```
 
-When omitted, the Workstream ID comes from the token context; the optional
-`workstreamId` argument on `getWorkstream` and catalog methods is an explicit
-override.
+Publication creates the Case for a new source case ID. For an existing Case,
+`createCase` adds a Movement and merges the `name:value` tags. All three
+`report*` methods accept tags as an optional second argument. Tag matching
+ignores letter case across the full pair, so one name can have several
+values. Omitted or empty tags preserve existing tags.
+
+Use `queueOperation: 'set'` with `queueExternalId` and an optional
+`queueName` to set the queue. Use `'clear'` and omit the ID and name to
+clear that role. Omitting an operation leaves that role as it is. Use
+`childId` when a Decision applies to one item within the Case.
+
+### Read configuration, receipts, and cases
+
+`ws.getConfiguration()` returns the Workstream name, capture settings, and
+catalogs. Use `statesForSystem(configuration, systemId)` to read a System's
+mapped states. Use the IDs from `configuration.resources` or
+`ws.listResources()` for saved resources. For each actor, queue, or assignee,
+provide either its Operon Resource ID or its external ID, with an optional name.
+
+Each report returns a receipt for the submitted event.
+`ws.getReceipt(receipt.receiptId)` checks its current status while it is
+available. When returned, `receipt.caseId` contains Operon's platform Case ID.
+After publication, you can also resolve your own ID with
+`ws.lookupCaseByCorrelationId('REQ-001')`. Use `ws.listCases()` for recent
+activity and use a platform ID with `ws.getCase(caseId)` or
+`ws.getCaseHistory(caseId)` for the published case and its history.
 
 ## Authentication
 
@@ -96,167 +144,11 @@ Create the scoped M2M client as described in
 Create one `OperonClient` per Operon credential configuration and reuse it for
 the application lifetime. Call `init` once during startup to surface
 authentication errors early. Client operations also initialize lazily, so do
-not create or initialize a client for every request or transaction. The client
+not create or initialize a client for every request. The client
 caches and renews access tokens automatically. Call `close` once during
 application shutdown. In serverless code, create the client outside the handler
 so warm invocations can reuse it; use separate clients for separate credential
 sets.
-
-## Cookbook
-
-Assume `client` is initialized for the recipes below.
-
-### Resolve state and interaction code names to platform IDs
-
-Configure and maintain these mappings using
-[Source Codes in the Console guide](https://console.operon.cloud/getting-started-guide#source-codes).
-
-Use configured `sourceCode` code names to discover the current Operon platform
-IDs. States are included in the Workstream response; interactions are returned
-by a separate catalog call. Refresh both when configuration can change.
-
-```ts
-const workstream = await client.getWorkstream();
-const state = findWorkstreamStateBySourceCode(workstream, 'READY_FOR_REVIEW');
-if (!state) {
-  throw new Error('state mapping not configured');
-}
-
-const interactions = await client.getWorkstreamInteractions();
-const interaction = findWorkstreamInteractionBySourceCode(
-  interactions,
-  'CLAIM_REVIEWED'
-);
-if (!interaction) {
-  throw new Error('interaction mapping not configured');
-}
-```
-
-The returned `stateId` and `interactionId` values are the platform IDs to
-submit. Clone safety comes from resolving each Workstream's current mappings,
-rather than retaining an ID copied from another Workstream. The current Client
-API returns a complete interaction catalog with `hasMore` false at fetch time;
-administrators can change or clear mappings, so refresh and fail instead of
-using a stale fallback.
-
-### Submit using platform ID values
-
-Use this when your integration configuration already stores the current
-Workstream's Operon-generated state and interaction platform IDs. Do not place
-state or interaction code names in the ID fields.
-
-```ts
-const platformStateId = 'state-id-from-operon';
-const platformInteractionId = 'interaction-id-from-operon';
-
-const transaction = await client.submitTransaction({
-  correlationId: 'case-123',
-  interactionId: platformInteractionId,
-  stateId: platformStateId,
-  activeTimeSeconds: 37,
-  payload: { caseId: 'case-123' }
-});
-
-console.log(transaction.id);
-```
-
-This skips code-name lookup and submits the platform ID values directly. The
-integration is responsible for keeping stored IDs aligned with the intended
-Workstream configuration.
-
-### Fetch and filter Workstream states
-
-The state catalog is part of the Workstream response; there is no separate
-state-catalog request.
-
-```ts
-import { activeWorkstreamStates } from '@operoncloud/operon-sdk';
-
-const workstream = await client.getWorkstream();
-const activeStates = activeWorkstreamStates(workstream);
-for (const state of activeStates) {
-  console.log(state.id, state.name);
-}
-```
-
-`activeWorkstreamStates` filters locally and preserves Workstream order. Fetch
-the Workstream again when state configuration may have changed.
-
-### Fetch and filter Workstream interactions
-
-Use the interaction catalog to select only movement-type interactions.
-
-```ts
-import { INTERACTION_TYPE_MOVEMENT } from '@operoncloud/operon-sdk';
-
-const catalog = await client.getWorkstreamInteractions();
-const movements = catalog.interactions.filter(
-  (interaction) => interaction.type === INTERACTION_TYPE_MOVEMENT
-);
-```
-
-`movements` contains the fetched movement interactions for the selected
-Workstream. Filtering is a client-side selection step and does not establish
-membership or submission eligibility.
-
-### Fetch Workstream participants
-
-Use the participant catalog when you need to inspect configured participant IDs and DIDs.
-
-```ts
-const participants = await client.getWorkstreamParticipants();
-for (const participant of participants.participants) {
-  console.log(participant.id, participant.did);
-}
-```
-
-Each returned item exposes its `id` and `did` for inspection. Do not infer a
-DID from an interaction unless the API has supplied it or you resolve its
-`targetParticipantId` against this catalog.
-
-### Generate and validate signatures
-
-Use signature headers to authenticate an exact logical payload without submitting a transaction.
-
-```ts
-const payload = '{"caseId":"case-123"}';
-const headers = await client.generateSignatureHeadersFromString(payload);
-const validation = await client.validateSignatureHeadersFromString(payload, headers);
-
-console.log(validation.status);
-```
-
-Validation first checks the local SHA-256 payload hash against the supplied
-headers, then sends the raw payload bytes to the Operon verification endpoint.
-The bytes must remain identical—changing whitespace or serialization changes
-the hash—and this recipe does not submit anything.
-
-## Lookup and submission behavior
-
-Source-code helpers trim values, compare case-insensitively, and return the
-first match; blank or unknown source codes return `undefined`. Lookup
-does not filter by status: active, inactive, archived, missing, and future
-status values remain discoverable. The current
-Client API fetch returns a complete interaction catalog with `hasMore` false at
-that time. Source codes are configuration only: they are never serialized into
-a transaction, and only resolved IDs are submitted.
-
-The server remains authoritative for membership, ownership, and eligibility
-validation. Administrators may change or clear source-code mappings, so refresh
-catalogs and fail rather than falling back to stale IDs; direct platform IDs
-remain supported when the integration stores current values for the intended
-Workstream. The SDK hashes a payload locally and
-sends only its hash on the transaction wire. Signature validation separately
-sends the raw payload bytes to the Operon verification endpoint after the local
-hash check. `activeTimeSeconds` must be non-negative.
-
-## API summary
-
-Package-root exports include `OperonClient`, `createConfig`, the source-code
-lookup helpers, and interaction constants. Client methods include `init`,
-`close`, `submitTransaction`, `getWorkstream`, `getWorkstreamInteractions`,
-`getWorkstreamParticipants`, `generateSignatureHeadersFromString`, and
-`validateSignatureHeadersFromString`.
 
 ## Development and packaging
 

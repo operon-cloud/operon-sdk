@@ -1,262 +1,210 @@
 # Operon .NET SDK
 
-.NET 8 client for Operon transaction, Workstream, and signature APIs.
+Use the .NET 8 SDK to report when a request changes state, changes ownership,
+or receives a decision. Operon groups those events into a Case using the ID
+your application already has.
 
 ## Installation
 
+For local development, reference the 2.0.0 project from a checkout:
+
 ```bash
-dotnet add package Operon.Sdk --version 1.5.0
+dotnet add reference /path/to/operon-sdk/dotnet/Operon.Sdk/Operon.Sdk.csproj
 ```
 
-## Complete quickstart
+Once 2.0.0 is available on NuGet, install it with
+`dotnet add package Operon.Sdk --version 2.0.0`. The workflow examples require
+a gateway with workflow API v2 enabled.
 
-See
-[Reuse one client and submit in the Console guide](https://console.operon.cloud/getting-started-guide#sdk-integration)
-for the setup and lifecycle behind this example.
+## Report case activity
 
-Set `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`, then put both blocks below in
-the same C# top-level program.
+In Console, create a Workstream M2M client for your Observation Workstream.
+Enable **Observations** and associate your integration's source DID. Set
+`OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET` in your application's environment.
+Reuse one `OperonClient` and access the credential's Workstream through
+`client.Workstream`.
 
-### 1. Create one reusable client
+The [customer workbook](https://github.com/operon-cloud/operon-sdk/blob/main/examples/request-review-four-tabs.xlsx)
+and SDK examples use the same case and event identifiers. The examples follow
+selected rows for `REQ-001`, using fictional names and adapting the workbook's
+self-assignment into a handoff between two people.
+
+| Workbook tab | .NET call | What to carry over |
+| --- | --- | --- |
+| Cases | `CreateCaseAsync` | Join `case_id` and `tags` to the first Movement for that case. |
+| Movements | `CreateCaseAsync` for the opening row, then `ReportMovementAsync` | Destination state and optional movement reason, each with its code and name. |
+| Assignments | `ReportAssignmentAsync` | Queue and assignee operations, with destination IDs and names for each set. |
+| Decisions | `ReportDecisionAsync` | Decision code and name, plus reason code and name when supplied. |
+
+Every report requires your application's case ID (`CaseCorrelationId`) and
+event timestamp (`OccurredAt`). These correspond to `case_id` and `timestamp`
+on the three event tabs. Map `event_id` to `EventCorrelationId` when available.
+If you omit it or pass an empty string, Operon generates an ID and returns it
+in `receipt.SourceEventId`. Repeating a report without an event ID generates
+another ID, even for the same case and timestamp. Map `actor_id` and
+`actor_name` to `ActorExternalId` and `ActorName`. Leave `ActiveTimeSeconds`
+null for a blank cell and pass `0` for a measured zero.
+
+### Open a case
+
+In the workbook, Maya Patel opens `REQ-001` in Draft. Send the opening
+Movement `REQ-001-0001` with the two Case tags. You can report new actor IDs
+on the first event. The optional name records the source display name at that
+time.
 
 ```csharp
 using System;
-using System.Text.Json;
+using System.Globalization;
 using Operon.Sdk;
 using Operon.Sdk.Models;
 
-var config = new OperonConfig(
-    clientId: Environment.GetEnvironmentVariable("OPERON_CLIENT_ID")!,
-    clientSecret: Environment.GetEnvironmentVariable("OPERON_CLIENT_SECRET")!
-);
+await using var client = new OperonClient(new OperonConfig(
+    clientId: Environment.GetEnvironmentVariable("OPERON_CLIENT_ID"),
+    clientSecret: Environment.GetEnvironmentVariable("OPERON_CLIENT_SECRET")
+));
+var workstream = client.Workstream;
 
-await using var client = new OperonClient(config);
-await client.InitAsync();
+var opening = await workstream.CreateCaseAsync(new Movement
+{
+    EventCorrelationId = "REQ-001-0001",
+    CaseCorrelationId = "REQ-001",
+    OccurredAt = DateTimeOffset.Parse("2026-11-25T21:14:27.8158248Z", CultureInfo.InvariantCulture),
+    ActorExternalId = "sandbox-requester",
+    ActorName = "Maya Patel",
+    StateCode = "DRAFT",
+    StateName = "Draft"
+}, new[] { "lineOfBusiness:Services", "customerCategory:Enterprise" });
+
+Console.WriteLine(opening.ReceiptId);
 ```
 
-### 2. Submit transactions with the reusable client
+Publication creates the Case for a new source case ID. For an existing Case,
+it adds the Movement to that Case. Tags are `name:value` strings and merge
+into the Case. Matching ignores letter case across the full pair, so
+different values can share a name. Omitting tags preserves existing tags.
 
-Use the same `client` whenever work is completed; do not construct another
-`OperonClient` inside the request path.
+### Report case activities as observations
+
+Add these examples to the same program to report what happens as the case
+progresses. A movement records which state the case entered. An assignment
+records a change to its queue or assignee. A decision records an outcome for
+the case or an item within it.
+
+#### Movement
+
+Maya Patel moves the request into review. The source in this example has
+no event ID for the movement.
 
 ```csharp
-var workstream = await client.GetWorkstreamAsync();
-var state = workstream.FindStateBySourceCode("READY_FOR_REVIEW")
-    ?? throw new InvalidOperationException("state mapping not configured");
-
-var catalog = await client.GetWorkstreamInteractionsAsync();
-var interaction = catalog.FindInteractionBySourceCode("CLAIM_REVIEWED")
-    ?? throw new InvalidOperationException("interaction mapping not configured");
-
-var transaction = await client.SubmitTransactionAsync(new TransactionRequest
+var movement = await workstream.ReportMovementAsync(new Movement
 {
-    CorrelationId = "case-123",
-    InteractionId = interaction.Id,
-    StateId = state.Id,
-    StateLabel = state.Name,
-    ActiveTimeSeconds = 37,
-    PayloadBytes = JsonSerializer.SerializeToUtf8Bytes(
-        new { caseId = "case-123" }
-    )
+    CaseCorrelationId = "REQ-001",
+    OccurredAt = DateTimeOffset.Parse("2026-11-27T13:53:17.3525528Z", CultureInfo.InvariantCulture),
+    ActorExternalId = "sandbox-requester",
+    ActorName = "Maya Patel",
+    StateCode = "IN_REVIEW",
+    StateName = "In Review"
 });
 
-Console.WriteLine(transaction.Id);
+Console.WriteLine(movement.SourceEventId);
 ```
 
-The single `await using` lifetime asynchronously disposes the client on both
-success and exceptions. Omitting a Workstream ID uses the authenticated token's
-Workstream context; the optional `workstreamId` arguments on the Workstream and
-catalog methods are explicit overrides. The interaction fetch returns the
-complete Workstream interaction catalog under the current Client API contract.
+#### Assignment
 
-## Authentication
-
-External integrations use Operon-issued client credentials. The SDK exchanges
-them for short-lived access tokens and manages renewal. Store credentials in a
-server-side secret manager; never embed them in browser or mobile code.
-Create the scoped M2M client as described in
-[Activate and connect](https://console.operon.cloud/getting-started-guide#activate-and-connect).
-
-## Client lifecycle
-
-Create one `OperonClient` per Operon credential configuration and reuse it for
-the application lifetime, typically as a dependency-injection singleton. Call
-`InitAsync` once during startup to surface authentication errors early. Client
-operations also initialize lazily, so do not create or initialize a client for
-every request or transaction. The client caches and renews access tokens
-automatically. Dispose it once during application shutdown. In serverless code,
-retain the client outside the handler so warm invocations can reuse it; use
-separate clients for separate credential sets.
-
-## Cookbook
-
-The client-based recipes below assume an initialized variable named `client`.
-
-### Resolve state and interaction code names to platform IDs
-
-Configure and maintain these mappings using
-[Source Codes in the Console guide](https://console.operon.cloud/getting-started-guide#source-codes).
-
-Use configured `SourceCode` code names to discover the current Operon platform
-IDs. States are included in the Workstream response; interactions are returned
-by a separate catalog call. Refresh both when administrator-managed
-configuration can change.
+Daniel Brooks assigns the case to Elena Ruiz. Daniel is the actor because he
+makes the change. Elena is the assignee because she receives the work.
+The queue stays the same.
 
 ```csharp
-var workstream = await client.GetWorkstreamAsync();
-var state = workstream.FindStateBySourceCode("READY_FOR_REVIEW")
-    ?? throw new InvalidOperationException("state mapping not configured");
-
-var catalog = await client.GetWorkstreamInteractionsAsync();
-var interaction = catalog.FindInteractionBySourceCode("CLAIM_REVIEWED")
-    ?? throw new InvalidOperationException("interaction mapping not configured");
-```
-
-This resolves the current `StateId` and `InteractionId` platform values. A
-cloned Workstream can retain code names while receiving new generated IDs, so
-refresh after administrative changes and fail clearly when a mapping is absent
-instead of falling back to a stale literal ID.
-
-### Submit using platform ID values
-
-Use this when your integration configuration already stores the current
-Workstream's Operon-generated state and interaction platform IDs. Do not place
-state or interaction code names in the ID fields.
-
-```csharp
-var platformStateId = "state-id-from-operon";
-var platformInteractionId = "interaction-id-from-operon";
-
-var transaction = await client.SubmitTransactionAsync(new TransactionRequest
+await workstream.ReportAssignmentAsync(new Assignment
 {
-    CorrelationId = "case-123",
-    InteractionId = platformInteractionId,
-    StateId = platformStateId,
-    ActiveTimeSeconds = 37,
-    PayloadBytes = """{"caseId":"case-123"}"""u8.ToArray()
+    EventCorrelationId = "REQ-001-0006",
+    CaseCorrelationId = "REQ-001",
+    OccurredAt = DateTimeOffset.Parse("2026-11-27T13:53:17.3525528Z", CultureInfo.InvariantCulture),
+    ActorExternalId = "review-coordinator-17",
+    ActorName = "Daniel Brooks",
+    AssigneeOperation = ObservationAssignmentOperation.Set,
+    AssigneeExternalId = "sandbox-reviewer",
+    AssigneeName = "Elena Ruiz"
 });
-
-Console.WriteLine(transaction.Id);
 ```
 
-This skips code-name lookup and submits the platform ID values directly. The
-integration is responsible for keeping stored IDs aligned with the intended
-Workstream configuration.
+For a queue set, supply `QueueOperation = ObservationAssignmentOperation.Set`,
+the queue's `QueueExternalId`, and its optional `QueueName`. For a clear, use
+`ObservationAssignmentOperation.Clear` and omit both IDs and the name for the
+role. Omitting an operation keeps the current value. You can use a new name
+for the same ID in a later report. Earlier events keep the name recorded at
+the time.
 
-### Fetch and filter Workstream states
+#### Decision
 
-The state catalog is part of the Workstream response; there is no separate
-state-catalog request.
+Elena Ruiz approves the request. The workbook has blank reason fields for
+this decision.
 
 ```csharp
-var workstream = await client.GetWorkstreamAsync();
-foreach (var state in workstream.ActiveStates())
+var decision = new Decision
 {
-    Console.WriteLine($"{state.Id} {state.Name}");
-}
+    EventCorrelationId = "REQ-001-0007",
+    CaseCorrelationId = "REQ-001",
+    OccurredAt = DateTimeOffset.Parse("2026-11-28T05:38:11.0745896Z", CultureInfo.InvariantCulture),
+    ActorExternalId = "sandbox-reviewer",
+    ActorName = "Elena Ruiz",
+    DecisionCode = "APPROVED",
+    DecisionName = "Approved"
+};
+
+await workstream.ReportDecisionAsync(decision);
 ```
 
-`ActiveStates` filters locally and preserves Workstream order. Fetch the
-Workstream again when state configuration may have changed.
+### Add case tags later
 
-### Fetch and filter Workstream interactions
+If a later event establishes a tag, include it when you report that event.
+For example, if the decision identifies an expedited request, use
+`workstream.ReportDecisionAsync(decision, new[] { "priority:expedited" })`
+as its submission call. Movement and assignment reports accept the same
+optional argument.
 
-Use the interaction catalog when movement interactions need distinct
-application handling.
+### Read configuration, receipts, and cases
 
-```csharp
-var movements = (await client.GetWorkstreamInteractionsAsync())
-    .Interactions
-    .Where(interaction => interaction.Type == InteractionTypes.Movement);
+Call `GetConfigurationAsync` for the Workstream's name, capture settings,
+states, systems, movement reasons, decision types, decision reasons, and
+resources. Use source codes or saved catalog IDs. Call
+`configuration.StatesForSystem(systemId)` for a system's mapped states.
+Use `ActorResourceId`, `QueueResourceId`, or `AssigneeResourceId` to select
+a saved Operon resource from `configuration.Resources` or
+`ListResourcesAsync`. Choose one ID per role. The optional display name
+works with either ID.
 
-foreach (var movement in movements)
-{
-    Console.WriteLine($"{movement.Id} {movement.Name}");
-}
-```
+A receipt acknowledges that Operon queued the event for publication.
+Call `GetReceiptAsync(receipt.ReceiptId)` while the receipt is available
+to check its status. Failed receipts include a failure code.
+`receipt.CaseId` carries the platform Case ID when available, and
+`receipt.CaseCorrelationId` carries the source case ID. The receipt can
+expire after publication.
 
-`movements` contains every movement-type interaction in the fetched catalog.
-Filtering is local inspection and does not establish server-side membership or
-submission eligibility.
+Use `LookupCaseByCorrelationIdAsync("REQ-001")` to find the published Case
+by your source ID, or `GetCaseAsync(caseId)` when you have the platform ID.
+`ListCasesAsync` returns up to ten Cases ordered by latest activity.
+Pass the platform ID to `GetCaseHistoryAsync` to read the full event history.
 
-### Fetch Workstream participants
+## Authentication and lifecycle
 
-Use the participant catalog to inspect participant IDs and DIDs configured for
-the authenticated Workstream.
+The SDK exchanges server-side client credentials for short-lived access tokens
+and manages renewal. Store credentials in a server-side secret manager.
+See [Activate and connect](https://console.operon.cloud/getting-started-guide#activate-and-connect)
+for scoped credential setup.
 
-```csharp
-var participants = await client.GetWorkstreamParticipantsAsync();
-foreach (var participant in participants.Participants)
-{
-    Console.WriteLine($"{participant.Id} {participant.Did}");
-}
-```
-
-Each returned entry exposes the server-supplied participant identity data. Do
-not infer or invent a participant ID or DID that is absent from the catalog.
-
-### Generate and validate signatures
-
-Use signature headers to authenticate the exact canonical payload bytes without
-submitting a transaction.
-
-```csharp
-var payload = """{"caseId":"case-123"}"""u8.ToArray();
-var headers = await client.GenerateSignatureHeadersAsync(payload);
-var validation = await client.ValidateSignatureHeadersAsync(payload, headers);
-
-Console.WriteLine(validation.Status);
-```
-
-Validation first compares the SHA-256 payload hash locally, then calls Operon's
-remote signature-verification endpoint. The bytes must remain identical because
-whitespace or serialization changes the hash; neither operation submits a
-transaction.
-
-## Lookup and submission behavior
-
-`FindStateBySourceCode` and `FindInteractionBySourceCode` trim the input and
-catalog values, compare case-insensitively, and return the first match. Blank or
-unknown source codes return `null`. Lookup does not filter by status: active,
-inactive, archived, missing, future, and absent status values remain
-discoverable. Under the current Client API contract,
-`GetWorkstreamInteractionsAsync` returns the complete interaction catalog at
-fetch time with `HasMore` false.
-
-Source codes are discovery metadata only and are never serialized in transaction
-JSON; only resolved platform IDs are submitted. Successful lookup does not
-bypass the server's membership, ownership, or eligibility authority. An
-administrator can remove or replace a mapping, so refresh catalogs and fail
-clearly instead of using a stale implicit fallback. Direct platform IDs remain
-supported when the integration stores current values for the intended
-Workstream.
-
-For transaction submission, the SDK hashes payload bytes locally and sends only
-`payloadHash` on the transaction wire. Signature validation is different: it
-first compares the payload hash locally, then sends the raw payload bytes to
-Operon's verification endpoint. `ActiveTimeSeconds` must be non-negative.
-
-## API summary
-
-- `OperonClient`, `OperonConfig`, `InitAsync`, and asynchronous disposal manage
-  the authenticated client lifecycle.
-- `GetWorkstreamAsync`, `GetWorkstreamInteractionsAsync`,
-  `GetWorkstreamParticipantsAsync`, and the source-code lookup methods expose
-  Workstream configuration.
-- `SubmitTransactionAsync` submits client-authenticated transactions;
-  `GenerateSignatureHeadersAsync` and `ValidateSignatureHeadersAsync` handle
-  signature headers.
+Create one `OperonClient` per credential configuration. Call `InitAsync` at
+startup to surface authentication errors early, or let the first report
+initialize the client. Dispose it when the application shuts down.
 
 ## Development and packaging
 
-Run the .NET checks from the repository root:
+From the `dotnet/` directory:
 
 ```bash
-dotnet restore operon-sdk.sln
-DOTNET_ROLL_FORWARD=Major dotnet test operon-sdk.sln
-DOTNET_ROLL_FORWARD=Major dotnet pack dotnet/Operon.Sdk/Operon.Sdk.csproj --configuration Release --no-restore
+dotnet test Operon.Sdk.Tests/Operon.Sdk.Tests.csproj
+dotnet pack Operon.Sdk/Operon.Sdk.csproj -c Release
 ```
-
-The pack command builds the NuGet package without publishing it.
 
 Licensed under MIT.

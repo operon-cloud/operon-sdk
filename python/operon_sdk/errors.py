@@ -34,17 +34,20 @@ class ApiError(OperonError):
         *,
         code: str | None = None,
         details: Any = None,
+        request_id: str | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.details = details
+        self.request_id = request_id
 
     @classmethod
     def from_response(cls, response: httpx.Response) -> "ApiError":
         status = response.status_code
         code: str | None = None
         details: Any = None
+        request_id: str | None = None
         message: str = response.reason_phrase or f"HTTP {status}"
 
         try:
@@ -55,6 +58,9 @@ class ApiError(OperonError):
         if isinstance(payload, dict):
             if payload.get("code") is not None:
                 code = str(payload.get("code"))
+            payload_request_id = payload.get("request_id")
+            if isinstance(payload_request_id, str):
+                request_id = payload_request_id
             if "details" in payload:
                 details = payload["details"]
             elif "detail" in payload:
@@ -69,4 +75,6 @@ class ApiError(OperonError):
         elif response.text:
             message = response.text
 
-        return cls(status, message, code=code, details=details)
+        error = cls(status, message, code=code, details=details)
+        error.request_id = request_id
+        return error

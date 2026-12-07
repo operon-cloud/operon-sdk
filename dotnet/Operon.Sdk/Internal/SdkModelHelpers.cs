@@ -304,11 +304,17 @@ internal static class SdkModelHelpers
                 ? msg.GetString() ?? response.ReasonPhrase ?? string.Empty
                 : response.ReasonPhrase ?? string.Empty;
             var code = json.TryGetProperty("code", out var codeProp) ? codeProp.GetString() : null;
+            var requestId = json.TryGetProperty("request_id", out var id) && id.ValueKind == JsonValueKind.String
+                ? id.GetString()
+                : null;
             return new OperonApiException(
                 string.IsNullOrWhiteSpace(message) ? response.StatusCode.ToString() : message,
                 response.StatusCode,
                 code,
-                json);
+                json)
+            {
+                RequestId = requestId
+            };
         }
         catch
         {

@@ -5,6 +5,7 @@ pub mod errors;
 pub mod models;
 pub mod pat;
 pub mod session;
+mod workflow;
 
 pub use crate::auth::{normalize_access_token, AccessToken, TokenProvider};
 pub use crate::client::OperonClient;
@@ -17,3 +18,4 @@ pub use crate::pat::{
     WorkstreamDataConfig,
 };
 pub use crate::session::{validate_session, SessionValidationConfig};
+pub use crate::workflow::WorkstreamClient;

@@ -29,7 +29,7 @@ public final class ApiErrorDecoder {
             JsonNode details = node.hasNonNull("details")
                 ? node.get("details")
                 : node.hasNonNull("detail") ? node.get("detail") : null;
-            return new OperonApiException(statusCode, code, message, details);
+            return new OperonApiException(statusCode, code, message, details, node.path("request_id").textValue());
         } catch (IOException ex) {
             String fallback = new String(bytes, StandardCharsets.UTF_8);
             return new OperonApiException(statusCode, null, fallback);

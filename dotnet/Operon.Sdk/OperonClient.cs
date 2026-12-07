@@ -413,6 +413,153 @@ public sealed class OperonClient : IAsyncDisposable
         return client;
     }
 
+    /// <summary>Reports and reads workflow activity in the credential's Workstream.</summary>
+    public WorkstreamClient Workstream => new(this);
+
+    /// <summary>Submits a legacy Movement with nested source values.</summary>
+    public Task<ObservationReceipt> SubmitMovementAsync(
+        MovementRequest request,
+        string? workstreamId = null,
+        CancellationToken cancellationToken = default)
+    {
+        return ObservationRequestAsync<ObservationReceipt>(
+            HttpMethod.Post, "movements", request, workstreamId, cancellationToken);
+    }
+
+    /// <summary>Submits a legacy Assignment with a nested assignee.</summary>
+    public Task<ObservationReceipt> SubmitAssignmentAsync(
+        AssignmentRequest request,
+        string? workstreamId = null,
+        CancellationToken cancellationToken = default)
+    {
+        return ObservationRequestAsync<ObservationReceipt>(
+            HttpMethod.Post, "assignments", request, workstreamId, cancellationToken);
+    }
+
+    /// <summary>Submits a legacy Decision with nested source values.</summary>
+    public Task<ObservationReceipt> SubmitDecisionAsync(
+        DecisionRequest request,
+        string? workstreamId = null,
+        CancellationToken cancellationToken = default)
+    {
+        return ObservationRequestAsync<ObservationReceipt>(
+            HttpMethod.Post, "decisions", request, workstreamId, cancellationToken);
+    }
+
+    /// <summary>Records a Movement into a State identified by code or saved ID.</summary>
+    public Task<ObservationReceipt> SubmitFlatMovementAsync(
+        FlatMovementRequest request,
+        string? workstreamId = null,
+        CancellationToken cancellationToken = default)
+    {
+        return ObservationRequestAsync<ObservationReceipt>(
+            HttpMethod.Post, "movements", request, workstreamId, cancellationToken);
+    }
+
+    /// <summary>Records independent queue and assignee changes.</summary>
+    public Task<ObservationReceipt> SubmitFlatAssignmentAsync(
+        FlatAssignmentRequest request,
+        string? workstreamId = null,
+        CancellationToken cancellationToken = default)
+    {
+        return ObservationRequestAsync<ObservationReceipt>(
+            HttpMethod.Post, "assignments", request, workstreamId, cancellationToken);
+    }
+
+    /// <summary>Records a Decision for a Case or an item within it.</summary>
+    public Task<ObservationReceipt> SubmitFlatDecisionAsync(
+        FlatDecisionRequest request,
+        string? workstreamId = null,
+        CancellationToken cancellationToken = default)
+    {
+        return ObservationRequestAsync<ObservationReceipt>(
+            HttpMethod.Post, "decisions", request, workstreamId, cancellationToken);
+    }
+
+    /// <summary>Returns the receipt while the in-flight Observation is available.</summary>
+    public Task<ObservationReceipt> GetObservationReceiptAsync(
+        string receiptId,
+        string? workstreamId = null,
+        CancellationToken cancellationToken = default)
+    {
+        return new WorkstreamClient(this, workstreamId).GetReceiptAsync(receiptId, cancellationToken);
+    }
+
+    /// <summary>Returns capture settings and source vocabulary for the Workstream.</summary>
+    public Task<ObservationConfiguration> GetObservationConfigurationAsync(
+        string? workstreamId = null,
+        CancellationToken cancellationToken = default)
+    {
+        return ObservationRequestAsync<ObservationConfiguration>(
+            HttpMethod.Get, "configuration", null, workstreamId, cancellationToken);
+    }
+
+    /// <summary>Lists the saved Resources in the Observation Workstream.</summary>
+    public Task<IReadOnlyList<ObservationResource>> ListObservationResourcesAsync(
+        string? workstreamId = null,
+        CancellationToken cancellationToken = default)
+    {
+        return new WorkstreamClient(this, workstreamId).ListResourcesAsync(cancellationToken);
+    }
+
+    /// <summary>Lists up to ten Cases by most recent activity in the Observation Workstream.</summary>
+    public Task<IReadOnlyList<ObservationCaseSummary>> ListObservationCasesAsync(
+        string? workstreamId = null,
+        CancellationToken cancellationToken = default)
+    {
+        return new WorkstreamClient(this, workstreamId).ListCasesAsync(cancellationToken);
+    }
+
+    /// <summary>Looks up an exact platform Case ID, returning null when the Case is unavailable.</summary>
+    public async Task<ObservationCaseSummary?> GetObservationCaseAsync(
+        string caseId,
+        string? workstreamId = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await new WorkstreamClient(this, workstreamId).GetCaseAsync(caseId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperonApiException error) when (
+            error.StatusCode == HttpStatusCode.NotFound && error.Code == "NOT_FOUND" && error.Message == "Case not found")
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Returns the public Case detail and its events in chronological order.</summary>
+    public Task<ObservationCaseDetail> GetObservationCaseHistoryAsync(
+        string caseId,
+        string? workstreamId = null,
+        CancellationToken cancellationToken = default)
+    {
+        return new WorkstreamClient(this, workstreamId).GetCaseHistoryAsync(caseId, cancellationToken);
+    }
+
+    internal async Task<T> ObservationRequestAsync<T>(
+        HttpMethod method, string resource, object? body, string? workstreamId, CancellationToken cancellationToken)
+        where T : class
+    {
+        await InitAsync(cancellationToken).ConfigureAwait(false);
+        var token = await TokenAsync(cancellationToken).ConfigureAwait(false);
+        var target = SdkModelHelpers.Coalesce(workstreamId, token.WorkstreamId);
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            throw new ValidationException("workstream ID is required");
+        }
+
+        using var response = await AuthorizedJsonRequestAsync(
+            method, $"v2/workstreams/{Uri.EscapeDataString(target)}/{resource}", token.Value, body, cancellationToken)
+            .ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw await SdkModelHelpers.DecodeApiErrorAsync(response).ConfigureAwait(false);
+        }
+        return await response.Content.ReadFromJsonAsync<T>(SerializerOptions, cancellationToken)
+            .ConfigureAwait(false) ?? throw new OperonSdkException("Observation response was empty");
+    }
+
     private async Task<AccessToken> TokenAsync(CancellationToken cancellationToken)
     {
         var token = TokenNormalizer.Normalize(

@@ -1,4 +1,7 @@
+export type * from './observations.js';
+export { statesForSystem } from './observations.js';
 export { OperonClient, type SubmitTransactionOptions } from './client.js';
+export { WorkstreamClient } from './workflow.js';
 export {
   createConfig,
   type OperonConfig,

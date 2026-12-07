@@ -2,8 +2,21 @@ import { InjectedTokenManager } from './auth/provider.js';
 import { ClientCredentialsManager, type TokenManager } from './auth/token-manager.js';
 import { Registry } from './catalog/registry.js';
 import { createConfig, type OperonConfig, type OperonConfigInput } from './config.js';
-import { decodeApiError, TransportError, ValidationError } from './errors.js';
+import { ApiError, decodeApiError, TransportError, ValidationError } from './errors.js';
 import { jsonRequest } from './http/json.js';
+import type {
+  AssignmentRequest,
+  DecisionRequest,
+  FlatAssignmentRequest,
+  FlatDecisionRequest,
+  FlatMovementRequest,
+  MovementRequest,
+  ObservationCaseDetail,
+  ObservationCaseSummary,
+  ObservationConfiguration,
+  ObservationReceipt,
+  ObservationResource,
+} from './observations.js';
 import { SelfSigner } from './signing/self-signer.js';
 import { DisabledSigner, type Signer } from './signing/types.js';
 import {
@@ -33,7 +46,32 @@ import {
   type WorkstreamParticipant,
   type WorkstreamParticipantsResponse,
 } from './types.js';
-import { decodeWorkstream } from './workstreams.js';
+import { decodeParticipantStateIds, decodeWorkstream } from './workstreams.js';
+import { WorkstreamClient, type WorkflowRequestBody } from './workflow.js';
+
+// Encode int64 fields exactly on every supported Node version, including Node 20.
+function serializeObservation(request: WorkflowRequestBody): string {
+  const fields: string[] = [];
+  for (const [name, value] of Object.entries(request)) {
+    if (value === undefined) continue;
+    if (name === 'eventCorrelationId' && value === '') continue;
+    let encoded: string | undefined;
+    if (name === 'sourceSequence' || name === 'activeTimeSeconds') {
+      if (typeof value !== 'bigint' && !Number.isSafeInteger(value)) {
+        throw new ValidationError(`${name} must be a safe integer or bigint`);
+      }
+      const integer = BigInt(value);
+      if (integer < 0n || integer > 9223372036854775807n) {
+        throw new ValidationError(`${name} must be a nonnegative int64`);
+      }
+      encoded = integer.toString();
+    } else {
+      encoded = JSON.stringify(value);
+    }
+    if (encoded !== undefined) fields.push(`${JSON.stringify(name)}:${encoded}`);
+  }
+  return `{${fields.join(',')}}`;
+}
 
 interface TransactionResponse {
   id: string;
@@ -113,6 +151,7 @@ interface ParticipantsResponse {
     workstreamId?: string;
     channelId?: string;
     workstreamName?: string;
+    stateIds?: string[];
   }>;
 }
 
@@ -493,6 +532,157 @@ export class OperonClient {
     };
   }
 
+  /** Returns the workflow client for the Workstream scoped to the credential. */
+  workstream(): WorkstreamClient {
+    return this.workflowFor();
+  }
+
+  private workflowFor(workstreamId?: string): WorkstreamClient {
+    return new WorkstreamClient((method, resource, signal, body) =>
+      this.observationRequest(method, resource, workstreamId, signal, body),
+    );
+  }
+
+  async submitMovement(
+    request: MovementRequest,
+    workstreamId?: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ObservationReceipt> {
+    return this.observationRequest(
+      'POST', 'movements', workstreamId, options.signal, request
+    );
+  }
+
+  async submitAssignment(
+    request: AssignmentRequest,
+    workstreamId?: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ObservationReceipt> {
+    return this.observationRequest(
+      'POST', 'assignments', workstreamId, options.signal, request
+    );
+  }
+
+  async submitDecision(
+    request: DecisionRequest,
+    workstreamId?: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ObservationReceipt> {
+    return this.observationRequest(
+      'POST', 'decisions', workstreamId, options.signal, request
+    );
+  }
+
+  async submitFlatMovement(
+    request: FlatMovementRequest,
+    workstreamId?: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ObservationReceipt> {
+    return this.observationRequest('POST', 'movements', workstreamId, options.signal, request);
+  }
+
+  async submitFlatAssignment(
+    request: FlatAssignmentRequest,
+    workstreamId?: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ObservationReceipt> {
+    return this.observationRequest('POST', 'assignments', workstreamId, options.signal, request);
+  }
+
+  async submitFlatDecision(
+    request: FlatDecisionRequest,
+    workstreamId?: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ObservationReceipt> {
+    return this.observationRequest('POST', 'decisions', workstreamId, options.signal, request);
+  }
+
+  async getObservationReceipt(
+    receiptId: string,
+    workstreamId?: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ObservationReceipt> {
+    return this.workflowFor(workstreamId).getReceipt(receiptId, options);
+  }
+
+  async getObservationConfiguration(
+    workstreamId?: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ObservationConfiguration> {
+    const configuration = await this.workflowFor(workstreamId).getConfiguration(options);
+    return {
+      workstreamId: configuration.workstreamId,
+      operationMode: 'observation',
+      capabilities: configuration.capabilities,
+      states: configuration.states,
+      systems: configuration.systems,
+      movementReasons: configuration.movementReasons,
+      decisionTypes: configuration.decisionTypes,
+      decisionReasons: configuration.decisionReasons,
+    };
+  }
+
+  async listObservationResources(
+    workstreamId?: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ObservationResource[]> {
+    return this.workflowFor(workstreamId).listResources(options);
+  }
+
+  async listObservationCases(
+    workstreamId?: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ObservationCaseSummary[]> {
+    return this.workflowFor(workstreamId).listCases(options);
+  }
+
+  async getObservationCase(
+    caseId: string,
+    workstreamId?: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ObservationCaseSummary | undefined> {
+    try {
+      return await this.workflowFor(workstreamId).getCase(caseId, options);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404 && error.code === 'NOT_FOUND' &&
+          error.message === 'Case not found') {
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
+  async getObservationCaseHistory(
+    caseId: string,
+    workstreamId?: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ObservationCaseDetail> {
+    return this.workflowFor(workstreamId).getCaseHistory(caseId, options);
+  }
+
+  private async observationRequest<T>(
+    method: 'GET' | 'POST',
+    resource: string,
+    workstreamId?: string,
+    signal?: AbortSignal,
+    body?: WorkflowRequestBody,
+  ): Promise<T> {
+    await this.init(signal);
+    const token = await this.tokenValue(signal);
+    const target = this.resolveWorkstreamId(workstreamId, token.workstreamId);
+    const response = await jsonRequest(this.config, {
+      method,
+      path: `/v2/workstreams/${encodeURIComponent(target)}/${resource}`,
+      token: token.accessToken,
+      signal,
+      serializedBody: body && serializeObservation(body),
+    });
+    if (!response.ok) {
+      throw await decodeApiError(response);
+    }
+    return (await response.json()) as T;
+  }
+
   private async initialize(signal?: AbortSignal): Promise<void> {
     await this.tokenValue(signal);
     this.startHeartbeat();
@@ -800,6 +990,7 @@ export class OperonClient {
         customerId: item.customerId,
         workstreamId: firstNonEmpty(item.workstreamId, item.channelId),
         workstreamName: item.workstreamName,
+        stateIds: decodeParticipantStateIds(item.stateIds),
       }));
   }
 
@@ -887,6 +1078,7 @@ function deserializeWorkstreamParticipant(payload: Record<string, unknown>): Wor
     workstreamId: firstNonEmpty(asString(payload.workstreamId), asString(payload.channelId)),
     workstreamName: asString(payload.workstreamName),
     tags: asStringArray(payload.tags),
+    stateIds: decodeParticipantStateIds(payload.stateIds),
     createdAt: toDateOrUndefined(payload.createdAt),
     updatedAt: toDateOrUndefined(payload.updatedAt),
     version: asNumber(payload.version),

@@ -26,7 +26,7 @@ class SessionValidatorTest {
     @BeforeEach
     void setUp() throws IOException {
         server = HttpServer.create(new InetSocketAddress(0), 0);
-        server.createContext("/client-api/v1/session/validate", exchange -> {
+        server.createContext("/client-api/v2/session/validate", exchange -> {
             String response = "{\"user_id\":\"user-1\",\"email\":\"user@example.com\",\"name\":\"User\",\"customer_id\":\"cust-1\",\"roles\":[\"sandbox\"],\"feature_flags\":{\"demo\":true}}";
             byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");

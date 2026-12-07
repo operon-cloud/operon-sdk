@@ -27,7 +27,7 @@ import {
   type WorkstreamInteractionsResponse,
   type WorkstreamParticipantsResponse
 } from './types.js';
-import { decodeWorkstream } from './workstreams.js';
+import { decodeParticipantStateIds, decodeWorkstream } from './workstreams.js';
 
 export interface ClientAPIConfig {
   baseUrl?: string;
@@ -383,6 +383,7 @@ async function fetchWorkstreamDataset(
       workstreamId: firstNonEmpty(asString(item.workstreamId), asString(item.channelId)),
       workstreamName: asString(item.workstreamName),
       tags: asStringArray(item.tags),
+      stateIds: decodeParticipantStateIds(item.stateIds),
       createdAt: toDateOrUndefined(item.createdAt),
       updatedAt: toDateOrUndefined(item.updatedAt),
       version: asNumber(item.version)

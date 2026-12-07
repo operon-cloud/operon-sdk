@@ -1,254 +1,167 @@
 # Operon Python SDK
 
-Asynchronous Python client for Operon transaction, Workstream, and signature
-APIs. Requires Python 3.10 or newer.
+Use the asynchronous Python SDK to tell Operon what happens in your
+application. When a request arrives, you can record when work starts, who
+takes ownership, and what gets decided. Operon groups those events into a Case
+using the ID your application already has. Requires Python 3.10 or newer.
 
 ## Installation
 
+Install version 2.0.0 from this checkout at the repository root.
+
 ```bash
-pip install operon-sdk==1.5.0
+python -m pip install ./python/operon_sdk
 ```
 
-## Complete quickstart
+## Report case activity
 
-See
-[Reuse one client and submit in the Console guide](https://console.operon.cloud/getting-started-guide#sdk-integration)
-for the setup and lifecycle behind this example.
+In Console, create a Workstream M2M client for your Observation Workstream.
+Enable **Observations**, associate your integration's source DID, and set
+`OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`. Reuse one `OperonClient`
+across requests. `client.workstream()` uses the Workstream assigned to those
+credentials.
 
-Set `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`. Put both blocks below in the
-same Python module.
+The [customer workbook](https://github.com/operon-cloud/operon-sdk/blob/main/examples/request-review-four-tabs.xlsx) uses the
+same case and event identifiers. The example follows selected rows for
+`REQ-001`. It uses fictional names and adapts the workbook's self-assignment
+into a handoff between two people.
 
-### 1. Create one reusable client
+| Workbook tab | SDK method | What to carry over |
+| --- | --- | --- |
+| Cases | `create_case` | Join `case_id` and `tags` to the first Movement. |
+| Movements | `create_case` for the first Movement, then `report_movement` | Destination state and optional reason, each with its code and name. |
+| Assignments | `report_assignment` | Queue and assignee operations, with the destination IDs and optional names for each set. |
+| Decisions | `report_decision` | Decision code and name, plus a reason code and name when supplied. |
+
+Every report uses your application's case ID (`case_correlation_id`) and a
+timezone-aware event timestamp (`occurred_at`). Pass the source's
+`event_id` as `event_correlation_id` when available. If you omit it, Operon
+generates an ID and returns it in `receipt.source_event_id`. Sending again
+without an event ID generates another ID. Use `actor_external_id` and
+`actor_name` for `actor_id` and `actor_name`. Omit `active_time_seconds`
+for a blank duration, and pass `0` for a measured zero.
 
 ```python
 import asyncio
+from datetime import datetime, timezone
 
-from operon_sdk import OperonClient, OperonConfig
-from operon_sdk.models import TransactionRequest
+from operon_sdk import Assignment, Decision, Movement, OperonClient, OperonConfig
 
 
 async def main() -> None:
-    config = OperonConfig.from_env()
-    client = OperonClient(config)
-    await client.init()
+    async with OperonClient(OperonConfig.from_env()) as client:
+        await client.init()
+        ws = client.workstream()
 
-    try:
-        await submit_claim_review(client)
-    finally:
-        # In a long-running service, move this to application shutdown.
-        await client.aclose()
-```
+        # Maya opens REQ-001 in Draft. Carry over its tags from the Cases tab.
+        opening = await ws.create_case(
+            Movement(
+                event_correlation_id="REQ-001-0001",
+                case_correlation_id="REQ-001",
+                occurred_at=datetime(2026, 11, 25, 21, 14, 27, 815824, tzinfo=timezone.utc),
+                actor_external_id="sandbox-requester",
+                actor_name="Maya Patel",
+                state_code="DRAFT",
+                state_name="Draft",
+            ),
+            tags=["lineOfBusiness:Services", "customerCategory:Enterprise"],
+        )
+        print(opening.receipt_id)
 
-### 2. Submit transactions with the reusable client
+        # Maya moves the request into review. This source has no event ID for the movement.
+        movement = await ws.report_movement(
+            Movement(
+                case_correlation_id="REQ-001",
+                occurred_at=datetime(2026, 11, 27, 13, 53, 17, 352552, tzinfo=timezone.utc),
+                actor_external_id="sandbox-requester",
+                actor_name="Maya Patel",
+                state_code="IN_REVIEW",
+                state_name="In Review",
+            )
+        )
+        print(movement.source_event_id)
 
-Call this operation whenever work is completed; do not construct another
-`OperonClient` inside it.
+        # Daniel is the actor. Elena receives the work and the queue stays the same.
+        await ws.report_assignment(
+            Assignment(
+                event_correlation_id="REQ-001-0006",
+                case_correlation_id="REQ-001",
+                occurred_at=datetime(2026, 11, 27, 13, 53, 17, 352552, tzinfo=timezone.utc),
+                actor_external_id="review-coordinator-17",
+                actor_name="Daniel Brooks",
+                assignee_operation="set",
+                assignee_external_id="sandbox-reviewer",
+                assignee_name="Elena Ruiz",
+            )
+        )
 
-```python
-async def submit_claim_review(client: OperonClient) -> None:
-    workstream = await client.get_workstream()
-    state = workstream.find_state_by_source_code("READY_FOR_REVIEW")
-    if state is None:
-        raise RuntimeError("state mapping not configured")
-
-    catalog = await client.get_workstream_interactions()
-    interaction = catalog.find_interaction_by_source_code("CLAIM_REVIEWED")
-    if interaction is None:
-        raise RuntimeError("interaction mapping not configured")
-
-    request = TransactionRequest.new("case-123", interaction.id)
-    request.state_id = state.id
-    request.state_label = state.name
-    request.active_time_seconds = 37
-    request.with_payload_bytes(b'{"caseId":"case-123"}')
-
-    transaction = await client.submit_transaction(request)
-    print(transaction.id)
+        await ws.report_decision(
+            Decision(
+                event_correlation_id="REQ-001-0007",
+                case_correlation_id="REQ-001",
+                occurred_at=datetime(2026, 11, 28, 5, 38, 11, 74589, tzinfo=timezone.utc),
+                actor_external_id="sandbox-reviewer",
+                actor_name="Elena Ruiz",
+                decision_code="APPROVED",
+                decision_name="Approved",
+            )
+        )
 
 
 asyncio.run(main())
 ```
 
-When omitted, the Workstream ID comes from the authenticated token context. The
-optional `workstream_id` arguments on `get_workstream`,
-`get_workstream_interactions`, and `get_workstream_participants` are explicit
-overrides. The standalone example closes the client on both success and error
-paths.
+Publication creates the Case for a new source case ID. For an existing Case,
+`create_case` adds a Movement and merges the `name:value` tags. All three
+`report_*` methods accept optional `tags`. Tag matching ignores letter case
+across the full pair, so one name can have several values. Omitted or empty
+tags preserve existing tags.
+
+Use `queue_operation="set"` with `queue_external_id` and an optional
+`queue_name` to set the queue. Use `"clear"` and omit the ID and name to
+clear that role. Omitting an operation leaves that role as it is. Use
+`child_id` when a Decision applies to one item within the Case.
+
+### Read configuration, receipts, and cases
+
+`await ws.get_configuration()` returns the Workstream name, capture settings,
+and catalogs. Use `configuration.states_for_system(system_id)` to read a
+System's mapped states. Use the IDs from `configuration.resources` or
+`await ws.list_resources()` for saved resources. For each actor, queue, or
+assignee, provide either its Operon Resource ID or its external ID, with an
+optional name.
+
+Each report returns a receipt for the submitted event.
+`await ws.get_receipt(receipt.receipt_id)` checks its current status while
+it is available. When returned, `receipt.case_id` contains Operon's platform
+Case ID. After publication you can also resolve your own ID with
+`await ws.lookup_case_by_correlation_id("REQ-001")`. Use `await ws.list_cases()`
+for recent activity and use a platform ID with `await ws.get_case(case_id)`
+or `await ws.get_case_history(case_id)` for the published case and its history.
 
 ## Authentication
 
 External integrations use Operon-issued client credentials. The SDK exchanges
-them for short-lived access tokens and manages renewal. Store credentials in a
-server-side secret manager; never embed them in browser or mobile code.
+them for short-lived access tokens and manages renewal. Retrieve credentials
+from a secret manager on the server.
 Create the scoped M2M client as described in
 [Activate and connect](https://console.operon.cloud/getting-started-guide#activate-and-connect).
+
+To submit Observations, configure a Workstream M2M client with a source DID
+and enable **Observations** under **Allowed APIs**. A Participant link is
+optional for Observations. Enable event capture in the Workstream for the
+activity you submit.
 
 ## Client lifecycle
 
 Create one `OperonClient` per Operon credential configuration and reuse it for
 the application's async lifetime. Call `init` once during startup to surface
 authentication errors early. Client operations also initialize lazily, so do
-not create or initialize a client for every request or transaction. The client
+not create or initialize a client for every request. The client
 caches and renews access tokens automatically. Call `aclose` once during
 application shutdown. In serverless code, create the client outside the handler
 within the shared event-loop lifecycle; use separate clients for separate
 credential sets.
-
-## Cookbook
-
-These recipes assume `client` is initialized.
-
-### Resolve state and interaction code names to platform IDs
-
-Configure and maintain these mappings using
-[Source Codes in the Console guide](https://console.operon.cloud/getting-started-guide#source-codes).
-
-Use configured `source_code` code names to discover the current Operon platform
-IDs. States are included in the Workstream response; interactions are returned
-by a separate catalog call. Refresh both when administrator-managed
-configuration can change.
-
-```python
-workstream = await client.get_workstream()
-state = workstream.find_state_by_source_code("READY_FOR_REVIEW")
-if state is None:
-    raise RuntimeError("state mapping not configured")
-
-catalog = await client.get_workstream_interactions()
-interaction = catalog.find_interaction_by_source_code("CLAIM_REVIEWED")
-if interaction is None:
-    raise RuntimeError("interaction mapping not configured")
-```
-
-The returned `state_id` and `interaction_id` values are the current platform IDs
-to submit. Cloned Workstreams can retain code names while receiving different
-generated IDs, so refresh after administrative changes and fail clearly instead
-of using a stale fallback. The client interaction catalog is complete at fetch
-time.
-
-### Submit using platform ID values
-
-Use this when your integration configuration already stores the current
-Workstream's Operon-generated state and interaction platform IDs. Do not place
-state or interaction code names in the ID fields.
-
-```python
-platform_state_id = "state-id-from-operon"
-platform_interaction_id = "interaction-id-from-operon"
-
-request = TransactionRequest.new("case-123", platform_interaction_id)
-request.state_id = platform_state_id
-request.active_time_seconds = 37
-request.with_payload_bytes(b'{"caseId":"case-123"}')
-
-transaction = await client.submit_transaction(request)
-print(transaction.id)
-```
-
-This skips code-name lookup and submits the platform ID values directly. The
-integration is responsible for keeping stored IDs aligned with the intended
-Workstream configuration.
-
-### Fetch and filter Workstream states
-
-The state catalog is part of the Workstream response; there is no separate
-state-catalog request.
-
-```python
-workstream = await client.get_workstream()
-for state in workstream.active_states():
-    print(state.id, state.name)
-```
-
-`active_states` filters locally and preserves Workstream order. Fetch the
-Workstream again when state configuration may have changed.
-
-### Fetch and filter Workstream interactions
-
-Use the interaction catalog to select movement-type interactions for distinct
-application behavior.
-
-```python
-from operon_sdk import INTERACTION_TYPE_MOVEMENT
-
-catalog = await client.get_workstream_interactions()
-movements = [
-    interaction
-    for interaction in catalog.interactions
-    if interaction.type == INTERACTION_TYPE_MOVEMENT
-]
-```
-
-`movements` contains every fetched movement interaction for the selected
-Workstream. Filtering is client-side and does not establish membership or
-submission eligibility.
-
-### Fetch Workstream participants
-
-Use the participant catalog when you need to inspect configured participant IDs
-and DIDs.
-
-```python
-participants = await client.get_workstream_participants()
-for participant in participants.participants:
-    print(participant.id, participant.did)
-```
-
-Each returned item exposes its server-provided ID and DID for application
-selection. Do not invent a participant identity or infer a DID without resolving
-the returned catalog data.
-
-### Generate and validate signatures
-
-Use signature headers to authenticate the exact canonical payload bytes without
-submitting a transaction.
-
-```python
-payload = b'{"caseId":"case-123"}'
-headers = await client.generate_signature_headers(payload)
-validation = await client.validate_signature_headers(payload, headers)
-print(validation.status)
-```
-
-Validation first compares the supplied payload hash with a locally computed
-SHA-256 hash, then sends the raw payload bytes to the Operon
-signature-verification endpoint. The bytes must remain identical because
-whitespace or serialization changes the hash; neither operation submits a
-transaction.
-
-## Lookup and submission behavior
-
-`find_state_by_source_code` and `find_interaction_by_source_code` trim the input
-and configured catalog values, compare case-insensitively, and return the first
-match. Lookup does not filter by status: active, inactive, archived, missing,
-and future status values remain discoverable. Blank or unknown source codes
-return `None`.
-
-The client interaction catalog is complete at fetch time. `sourceCode` is
-discovery metadata and must never be serialized in a transaction request; only
-the resolved platform state and interaction IDs are submitted. Successful
-lookup does not bypass server-side Workstream membership, ownership, or
-eligibility checks because the server remains authoritative.
-
-Administrators can change or clear mappings, so refresh catalogs after those
-changes and fail clearly instead of silently using a stale ID. Direct-ID
-submission remains supported when the integration stores current platform IDs
-for the intended Workstream.
-
-Payload bytes are hashed locally with SHA-256, and only `payloadHash` is sent on
-the transaction wire. Signature validation separately sends the raw payload
-bytes to the Operon verification endpoint after the local hash check.
-`active_time_seconds` must be non-negative.
-
-## API summary
-
-- `OperonConfig.from_env`, `OperonClient`, `init`, `get_workstream`,
-  `get_workstream_interactions`, `get_workstream_participants`, and
-  `submit_transaction` are the primary client APIs.
-- `find_state_by_source_code` and `find_interaction_by_source_code` resolve
-  discovery metadata to platform IDs.
-- `generate_signature_headers` and `validate_signature_headers` create and
-  verify Operon signature headers over bytes.
 
 ## Development and packaging
 
@@ -264,7 +177,6 @@ isort --check-only .
 mypy .
 ```
 
-The package is released as `operon-sdk==1.5.0`. These commands install and
-verify the local package; they do not publish it.
+These commands install and verify the local `operon-sdk` package.
 
 Licensed under MIT.

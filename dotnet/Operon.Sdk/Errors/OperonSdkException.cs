@@ -87,4 +87,7 @@ public sealed class OperonApiException : OperonSdkException
 
     /// <summary>Optional JSON payload containing additional error context.</summary>
     public JsonElement? Details { get; }
+
+    /// <summary>Optional request identifier returned by Operon.</summary>
+    public string? RequestId { get; internal init; }
 }

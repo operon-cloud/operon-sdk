@@ -39,7 +39,8 @@ export class ApiError extends OperonSdkError {
     message: string,
     public readonly status: number,
     public readonly code?: string,
-    public readonly details?: unknown
+    public readonly details?: unknown,
+    public readonly requestId?: string
   ) {
     super(message);
     this.name = 'ApiError';
@@ -50,6 +51,7 @@ interface ApiErrorPayload {
   code?: string;
   message?: string;
   details?: unknown;
+  request_id?: unknown;
 }
 
 /**
@@ -75,5 +77,12 @@ export async function decodeApiError(response: Response): Promise<ApiError> {
     bodyText?.trim() ||
     `${response.status} ${response.statusText || 'Unknown Error'}`;
 
-  return new ApiError(message, response.status, payload?.code, payload?.details);
+  const requestId = payload?.request_id;
+  return new ApiError(
+    message,
+    response.status,
+    payload?.code,
+    payload?.details,
+    typeof requestId === 'string' ? requestId : undefined
+  );
 }

@@ -110,7 +110,7 @@ def test_heartbeat_defaults_to_base_url_when_enabled() -> None:
     )
     assert config.base_url == "https://example.com/api"
     assert config.session_heartbeat_timeout == DEFAULT_HEARTBEAT_TIMEOUT
-    assert config.session_heartbeat_url == "https://example.com/api/v1/session/heartbeat"
+    assert config.session_heartbeat_url == "https://example.com/api/v2/session/heartbeat"
 
 
 def test_token_leeway_defaults_when_non_positive() -> None:

@@ -100,7 +100,7 @@ public sealed class OperonConfig
         if (SessionHeartbeatInterval > TimeSpan.Zero)
         {
             SessionHeartbeatUri = EnsureAbsoluteUri(
-                sessionHeartbeatUri ?? new Uri(BaseUri, "v1/session/heartbeat"),
+                sessionHeartbeatUri ?? new Uri(BaseUri, "v2/session/heartbeat"),
                 nameof(sessionHeartbeatUri));
         }
         else

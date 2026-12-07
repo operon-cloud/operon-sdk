@@ -38,7 +38,7 @@ pub async fn validate_session(
         .client
         .request(
             Method::GET,
-            format!("{}/v1/session/validate", normalized.base_url),
+            format!("{}/v2/session/validate", normalized.base_url),
         )
         .bearer_auth(token)
         .header(reqwest::header::ACCEPT, "application/json")

@@ -29,7 +29,7 @@ export async function validateSession(
   try {
     let response: Response;
     try {
-      response = await normalized.fetchImpl(`${normalized.baseUrl}/v1/session/validate`, {
+      response = await normalized.fetchImpl(`${normalized.baseUrl}/v2/session/validate`, {
         method: 'GET',
         headers: {
           Accept: 'application/json',

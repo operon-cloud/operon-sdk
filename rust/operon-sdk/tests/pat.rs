@@ -2,8 +2,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use operon_sdk::models::{hash_bytes, Signature, TransactionRequest};
 use operon_sdk::{
-    fetch_workstream, fetch_workstream_interactions, sign_hash_with_pat,
-    submit_transaction_with_pat, validate_signature_with_pat, ClientApiConfig,
+    fetch_workstream, fetch_workstream_interactions, fetch_workstream_participants,
+    sign_hash_with_pat, submit_transaction_with_pat, validate_signature_with_pat, ClientApiConfig,
     WorkstreamDataConfig,
 };
 use wiremock::matchers::{method, path};
@@ -13,6 +13,41 @@ fn build_token(claims: serde_json::Value) -> String {
     let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#.as_bytes());
     let payload = URL_SAFE_NO_PAD.encode(claims.to_string().as_bytes());
     format!("{header}.{payload}.sig")
+}
+
+#[tokio::test]
+async fn pat_workstream_participants_preserve_optional_state_ids() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/workstreams/wrk-claims/participants"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "participants": [
+                {"id":"p","did":"did:example:p","stateIds":["state-2","state-1"]},
+                {"id":"old","did":"did:example:old"},
+                {"id":"empty","did":"did:example:empty","stateIds":[]}
+            ]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let pat = build_token(serde_json::json!({"workstream_id":"wrk-claims"}));
+    let participants = fetch_workstream_participants(
+        &WorkstreamDataConfig {
+            base_url: Some(server.uri()),
+            ..Default::default()
+        },
+        &pat,
+        None,
+    )
+    .await
+    .unwrap()
+    .participants;
+    assert_eq!(
+        participants[0].state_ids,
+        Some(vec!["state-2".into(), "state-1".into()])
+    );
+    assert_eq!(participants[1].state_ids, None);
+    assert_eq!(participants[2].state_ids, Some(Vec::new()));
 }
 
 #[tokio::test]

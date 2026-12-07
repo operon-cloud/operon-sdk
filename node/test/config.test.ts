@@ -112,7 +112,7 @@ describe('createConfig', () => {
       sessionHeartbeatIntervalMs: 1_000
     });
 
-    expect(config.sessionHeartbeatUrl).toBe('https://example/base/v1/session/heartbeat');
+    expect(config.sessionHeartbeatUrl).toBe('https://example/base/v2/session/heartbeat');
     expect(config.sessionHeartbeatTimeoutMs).toBe(DEFAULT_HEARTBEAT_TIMEOUT_MS);
   });
 

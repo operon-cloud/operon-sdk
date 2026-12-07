@@ -40,7 +40,7 @@ async def validate_session(cfg: SessionValidationConfig, pat: str) -> SessionInf
     try:
         try:
             response = await client.get(
-                f"{base_url}/v1/session/validate",
+                f"{base_url}/v2/session/validate",
                 headers={"Authorization": f"Bearer {pat}", "Accept": "application/json"},
             )
         except httpx.HTTPError as exc:

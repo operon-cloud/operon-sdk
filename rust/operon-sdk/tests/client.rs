@@ -142,7 +142,7 @@ async fn mount_reference_catalogs(server: &MockServer) {
         .and(path("/v1/participants"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "data": [
-                { "id": "part-1", "did": "did:test:123" },
+                { "id": "part-1", "did": "did:test:123", "stateIds": ["state-2", "state-1"] },
                 { "id": "part-2", "did": "did:test:456" }
             ]
         })))
@@ -491,7 +491,7 @@ async fn submit_transaction_rejects_missing_did_on_current_operation_token() {
 async fn heartbeat_unauthorized_uses_default_provider_refresh_without_retry() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/v1/session/heartbeat"))
+        .and(path("/v2/session/heartbeat"))
         .respond_with(ResponseTemplate::new(401))
         .mount(&server)
         .await;
@@ -514,7 +514,7 @@ async fn heartbeat_unauthorized_uses_default_provider_refresh_without_retry() {
             .await
             .unwrap()
             .iter()
-            .filter(|request| request.url.path() == "/v1/session/heartbeat")
+            .filter(|request| request.url.path() == "/v2/session/heartbeat")
             .count();
         if heartbeat_count == 1 && provider.calls() >= 3 {
             break;
@@ -527,7 +527,7 @@ async fn heartbeat_unauthorized_uses_default_provider_refresh_without_retry() {
     assert_eq!(
         requests
             .iter()
-            .filter(|request| request.url.path() == "/v1/session/heartbeat")
+            .filter(|request| request.url.path() == "/v2/session/heartbeat")
             .count(),
         1
     );
@@ -538,7 +538,7 @@ async fn heartbeat_unauthorized_uses_default_provider_refresh_without_retry() {
 async fn heartbeat_sends_once_immediately_before_long_interval() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/v1/session/heartbeat"))
+        .and(path("/v2/session/heartbeat"))
         .respond_with(ResponseTemplate::new(200))
         .mount(&server)
         .await;
@@ -562,7 +562,7 @@ async fn heartbeat_sends_once_immediately_before_long_interval() {
     assert_eq!(
         requests
             .iter()
-            .filter(|request| request.url.path() == "/v1/session/heartbeat")
+            .filter(|request| request.url.path() == "/v2/session/heartbeat")
             .count(),
         1
     );
@@ -572,7 +572,7 @@ async fn heartbeat_sends_once_immediately_before_long_interval() {
 async fn heartbeat_rejects_blank_token_before_http() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/v1/session/heartbeat"))
+        .and(path("/v2/session/heartbeat"))
         .respond_with(ResponseTemplate::new(200))
         .mount(&server)
         .await;
@@ -599,7 +599,7 @@ async fn heartbeat_rejects_blank_token_before_http() {
 async fn heartbeat_normalizes_opaque_bearer() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/v1/session/heartbeat"))
+        .and(path("/v2/session/heartbeat"))
         .and(header("authorization", "Bearer opaque-heartbeat"))
         .respond_with(ResponseTemplate::new(200))
         .mount(&server)
@@ -624,7 +624,7 @@ async fn heartbeat_normalizes_opaque_bearer() {
     assert_eq!(
         requests
             .iter()
-            .filter(|request| request.url.path() == "/v1/session/heartbeat")
+            .filter(|request| request.url.path() == "/v2/session/heartbeat")
             .count(),
         1
     );
@@ -634,7 +634,7 @@ async fn heartbeat_normalizes_opaque_bearer() {
 async fn heartbeat_deadline_includes_provider_acquisition() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/v1/session/heartbeat"))
+        .and(path("/v2/session/heartbeat"))
         .respond_with(ResponseTemplate::new(200))
         .mount(&server)
         .await;
@@ -660,13 +660,13 @@ async fn heartbeat_deadline_includes_provider_acquisition() {
 async fn heartbeat_deadline_includes_unauthorized_refresh() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/v1/session/heartbeat"))
+        .and(path("/v2/session/heartbeat"))
         .respond_with(ResponseTemplate::new(401))
         .up_to_n_times(1)
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/v1/session/heartbeat"))
+        .and(path("/v2/session/heartbeat"))
         .respond_with(ResponseTemplate::new(200))
         .mount(&server)
         .await;
@@ -690,7 +690,7 @@ async fn heartbeat_deadline_includes_unauthorized_refresh() {
             .await
             .unwrap()
             .iter()
-            .filter(|request| request.url.path() == "/v1/session/heartbeat")
+            .filter(|request| request.url.path() == "/v2/session/heartbeat")
             .count()
             >= 2
     );
@@ -919,7 +919,7 @@ async fn heartbeat_forces_refresh_on_unauthorized() {
         .await;
 
     Mock::given(method("GET"))
-        .and(path("/v1/session/heartbeat"))
+        .and(path("/v2/session/heartbeat"))
         .respond_with(ResponseTemplate::new(401))
         .mount(&server)
         .await;
@@ -1157,6 +1157,475 @@ async fn generate_and_validate_signature_headers() {
 }
 
 #[tokio::test]
+async fn observation_decision_posts_source_code_and_reads_receipt() {
+    use operon_sdk::models::{DecisionRequest, ObservationStatus};
+    let server = MockServer::start().await;
+    let body = serde_json::json!({
+        "sourceEventId": "e", "caseCorrelationId": "c", "occurredAt": "2026-12-01T14:09:00Z",
+        "decision": {"sourceCode": "APPROVED"}
+    });
+    Mock::given(method("POST"))
+        .and(path("/v2/workstreams/wrk-1/decisions"))
+        .and(header("Authorization", "Bearer token"))
+        .and(wiremock::matchers::body_json(&body))
+        .respond_with(ResponseTemplate::new(202).set_body_json(serde_json::json!({
+            "receiptId": "r", "sourceEventId": "e", "caseCorrelationId": "c",
+            "acceptedAt": "2026-12-01T14:09:00Z", "status": "accepted"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let provider = Arc::new(RotatingProvider::new(vec![provider_token("token", None)]));
+    let client = OperonClient::new(provider_config(&server, provider)).unwrap();
+    let request: DecisionRequest = serde_json::from_value(body).unwrap();
+    let receipt = client.submit_decision(&request, None).await.unwrap();
+    assert_eq!(receipt.status, ObservationStatus::Accepted);
+    client.close().await;
+}
+
+#[tokio::test]
+async fn flat_observations_preserve_wire_fields_and_request_ids() {
+    use operon_sdk::models::{
+        FlatAssignmentRequest, FlatDecisionRequest, FlatMovementRequest, ObservationStatus,
+    };
+    use serde_json::json;
+    use wiremock::matchers::body_json;
+
+    let server = MockServer::start().await;
+    let token =
+        build_token(json!({"workstream_id": "wrk/flat", "source_did": "did:example:client"}));
+    Mock::given(method("POST"))
+        .and(path("/oauth2/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": token, "expires_in": 300
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let movement = json!({
+        "eventCorrelationId": "move", "caseCorrelationId": "case", "occurredAt": "2026-12-01T14:09:00Z",
+        "stateCode": "REVIEW", "stateId": "state-1", "systemId": "system", "actorResourceId": "reviewer",
+        "activeTimeSeconds": 0
+    });
+    let assignment = json!({
+        "eventCorrelationId": "assign", "caseCorrelationId": "case", "occurredAt": "2026-12-01T14:09:00Z",
+        "queueOperation": "set", "queueResourceId": "queue", "assigneeOperation": "clear"
+    });
+    let decision = json!({
+        "eventCorrelationId": "decide", "caseCorrelationId": "case", "occurredAt": "2026-12-01T14:09:00Z",
+        "decisionCode": "RAW_APPROVED", "childId": "line-1", "activeTimeSeconds": i64::MAX
+    });
+    for (route, id, body) in [
+        ("movements", "move", &movement),
+        ("assignments", "assign", &assignment),
+        ("decisions", "decide", &decision),
+    ] {
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/gateway/client-api/v2/workstreams/wrk%2Fflat/{route}"
+            )))
+            .and(header("Authorization", format!("Bearer {token}").as_str()))
+            .and(body_json(body))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+                "receiptId": id, "sourceEventId": id, "caseCorrelationId": "case",
+                "acceptedAt": "2026-12-01T14:09:00Z", "status": "accepted"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let case_decision = json!({
+        "eventCorrelationId": "case-level", "caseCorrelationId": "case", "occurredAt": "2026-12-01T14:09:00Z",
+        "decisionTypeId": "type-1"
+    });
+    Mock::given(method("POST"))
+        .and(path("/gateway/client-api/v2/workstreams/wrk%2Fflat/decisions"))
+        .and(body_json(&case_decision))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+            "code": "SOURCE_DID_REQUIRED", "message": "Credential requires a source DID", "request_id": "req-1",
+            "details": {"scope": "workstream"}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/gateway/client-api/v2/workstreams/wrk%2Fflat/receipts/receipt%2F1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "receiptId": "receipt/1", "sourceEventId": "decide", "caseCorrelationId": "case",
+            "acceptedAt": "2026-12-01T14:09:00Z", "status": "failed", "failureCode": "PUBLISH_FAILED"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let config = OperonConfig::builder()
+        .client_id("client")
+        .client_secret("secret")
+        .base_url(server.uri() + "/gateway/client-api")
+        .token_url(server.uri() + "/oauth2/token")
+        .build()
+        .unwrap();
+    let client = OperonClient::new(config).unwrap();
+    let movement: FlatMovementRequest = serde_json::from_value(movement).unwrap();
+    let assignment: FlatAssignmentRequest = serde_json::from_value(assignment).unwrap();
+    let decision: FlatDecisionRequest = serde_json::from_value(decision).unwrap();
+    assert_eq!(
+        client
+            .submit_flat_movement(&movement, None)
+            .await
+            .unwrap()
+            .status,
+        ObservationStatus::Accepted
+    );
+    assert_eq!(
+        client
+            .submit_flat_assignment(&assignment, None)
+            .await
+            .unwrap()
+            .source_event_id,
+        "assign"
+    );
+    assert_eq!(
+        client
+            .submit_flat_decision(&decision, None)
+            .await
+            .unwrap()
+            .source_event_id,
+        "decide"
+    );
+    let failed = client
+        .get_observation_receipt("receipt/1", None)
+        .await
+        .unwrap();
+    assert_eq!(failed.status, ObservationStatus::Failed);
+    assert_eq!(failed.failure_code.as_deref(), Some("PUBLISH_FAILED"));
+    let case_decision: FlatDecisionRequest = serde_json::from_value(case_decision).unwrap();
+    let error = client
+        .submit_flat_decision(&case_decision, None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.request_id(), Some("req-1"));
+    match error {
+        OperonError::Api {
+            status,
+            code,
+            message,
+            details,
+        } => {
+            assert_eq!(status.as_u16(), 403);
+            assert_eq!(code.as_deref(), Some("SOURCE_DID_REQUIRED"));
+            assert_eq!(message, "Credential requires a source DID");
+            assert_eq!(
+                details,
+                Some(json!({"scope": "workstream", "request_id": "req-1"}))
+            );
+        }
+        other => panic!("unexpected error {other:?}"),
+    }
+    client.close().await;
+}
+
+#[tokio::test]
+async fn workstream_reports_scoped_activity_with_optional_event_ids_and_tags() {
+    use operon_sdk::models::{Assignment, Decision, Movement, ObservationStatus};
+    use serde_json::json;
+    use wiremock::matchers::body_json;
+
+    let server = MockServer::start().await;
+    let time = "2026-12-01T14:09:00Z";
+    let opening = json!({
+        "caseCorrelationId": "case", "occurredAt": time, "eventCorrelationId": "OPEN",
+        "stateCode": "DRAFT", "stateName": "Draft", "actorExternalId": "author",
+        "actorName": "Maya Patel"
+    });
+    let movement = json!({
+        "caseCorrelationId": "case", "occurredAt": time, "stateId": "state-1", "activeTimeSeconds": 0
+    });
+    let assignment = json!({
+        "caseCorrelationId": "case", "occurredAt": time, "queueOperation": "set",
+        "queueExternalId": "review", "queueName": "Review queue", "assigneeOperation": "set",
+        "assigneeExternalId": "r-1", "assigneeName": "Elena Ruiz", "actorExternalId": "c-1",
+        "actorName": "Daniel Brooks"
+    });
+    let decision = json!({
+        "caseCorrelationId": "case", "occurredAt": time, "eventCorrelationId": " ",
+        "decisionCode": "APPROVED", "decisionName": "Approved", "reasonCode": "MET",
+        "childId": "line-1"
+    });
+    let opening_tags = ["lineOfBusiness:Services", "customerCategory:Enterprise"];
+    let assignment_tags = ["priority:expedited"];
+    let decision_tags = ["review:complete"];
+    for (route, event_id, report, tags) in [
+        ("movements", "OPEN", &opening, &opening_tags[..]),
+        ("movements", "generated-movement", &movement, &[]),
+        (
+            "assignments",
+            "generated-assignment",
+            &assignment,
+            &assignment_tags,
+        ),
+        ("decisions", " ", &decision, &decision_tags),
+    ] {
+        let mut expected = report.clone();
+        if !tags.is_empty() {
+            expected["tags"] = json!(tags);
+        }
+        let response = if route == "decisions" {
+            ResponseTemplate::new(400).set_body_json(json!({
+                "code": "INVALID_INPUT", "message": "Invalid event ID", "request_id": "req-decision"
+            }))
+        } else {
+            let mut receipt = json!({
+                "receiptId": "receipt", "sourceEventId": event_id, "caseCorrelationId": "case",
+                "acceptedAt": time, "status": "accepted"
+            });
+            if event_id == "OPEN" {
+                receipt["caseId"] = json!("platform-1");
+            }
+            ResponseTemplate::new(202).set_body_json(receipt)
+        };
+        Mock::given(method("POST"))
+            .and(path(format!("/v2/workstreams/wrk-1/{route}")))
+            .and(header("Authorization", "Bearer token"))
+            .and(body_json(expected))
+            .respond_with(response)
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+
+    let provider = Arc::new(RotatingProvider::new(vec![provider_token("token", None)]));
+    let client = OperonClient::new(provider_config(&server, provider)).unwrap();
+    let workstream = client.workstream();
+    let opening: Movement = serde_json::from_value(opening).unwrap();
+    let opening_receipt = workstream
+        .create_case(&opening, &opening_tags)
+        .await
+        .unwrap();
+    assert_eq!(opening_receipt.status, ObservationStatus::Accepted);
+    assert_eq!(opening_receipt.source_event_id, "OPEN");
+    assert_eq!(opening_receipt.case_id.as_deref(), Some("platform-1"));
+
+    let movement: Movement = serde_json::from_value(movement).unwrap();
+    let movement_receipt = workstream.report_movement(&movement, &[]).await.unwrap();
+    assert_eq!(movement_receipt.source_event_id, "generated-movement");
+    assert_eq!(movement_receipt.case_id, None);
+
+    let mut assignment: Assignment = serde_json::from_value(assignment).unwrap();
+    assignment.event.event_correlation_id = Some(String::new());
+    let assignment_receipt = workstream
+        .report_assignment(&assignment, &assignment_tags)
+        .await
+        .unwrap();
+    assert_eq!(assignment_receipt.source_event_id, "generated-assignment");
+
+    let decision: Decision = serde_json::from_value(decision).unwrap();
+    let error = workstream
+        .report_decision(&decision, &decision_tags)
+        .await
+        .unwrap_err();
+    assert_eq!(error.request_id(), Some("req-decision"));
+    assert!(matches!(
+        error,
+        OperonError::Api { status: reqwest::StatusCode::BAD_REQUEST, code: Some(code), .. }
+            if code == "INVALID_INPUT"
+    ));
+    client.close().await;
+}
+
+#[tokio::test]
+async fn observation_reads_preserve_case_ownership_and_system_state_mappings() {
+    use serde_json::json;
+    use urlencoding::encode;
+
+    let server = MockServer::start().await;
+    mount_reference_catalogs(&server).await;
+    let prefix = "/v2/workstreams/wrk-1/";
+    let case_id = "case +/é";
+    let known = json!({
+        "id": case_id, "queueResourceId": "queue-1", "assigneeResourceId": null,
+        "lastActivityAt": "2026-12-01T14:09:00Z"
+    });
+    let unknown = json!({"id": "older", "lastActivityAt": "2026-12-01T13:09:00Z"});
+    let mapping = json!(["s-2", "stale", "s-1"]);
+    let resources = json!({"resources": [{"resourceId": "queue-1", "externalId": "queue"}]});
+    for (route, body) in [
+        (
+            "configuration",
+            json!({
+                "workstreamId": "wrk-1", "name": "Request review",
+                "capabilities": {"movements": true, "assignments": true, "decisions": true, "risks": false, "slaTracking": true},
+                "states": [
+                    {"id": "s-1", "sourceName": "New", "displayName": "New"},
+                    {"id": "s-2", "sourceName": "Review", "displayName": "Review"}
+                ],
+                "movementReasons": [], "decisionTypes": [], "decisionReasons": [],
+                "resources": resources["resources"],
+                "systems": [
+                    {"id": "system", "sourceName": "UM", "displayName": "UM", "stateIds": mapping},
+                    {"id": "old", "sourceName": "Old", "displayName": "Old"},
+                    {"id": "empty", "sourceName": "Empty", "displayName": "Empty", "stateIds": []}
+                ]
+            }),
+        ),
+        ("resources", resources.clone()),
+        ("cases", json!({"cases": [&known, &unknown]})),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("{prefix}{route}")))
+            .and(header("Authorization", "Bearer token"))
+            .and(|request: &wiremock::Request| request.url.query().is_none())
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(if route == "configuration" { 2 } else { 1 })
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path(format!("{prefix}cases/{}", encode(case_id))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&known))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{prefix}cases/missing")))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "code": "NOT_FOUND", "message": "Case not found"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{prefix}cases/{}/history", encode(case_id))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "case": {"caseId": case_id, "currentState": "In review", "stateHistory": [
+                {"eventId": "assignment", "type": "assignment", "timestamp": "2026-12-01T13:09:00Z", "activeTimeSeconds": 0},
+                {"eventId": "decision", "type": "decision", "timestamp": "2026-12-01T14:09:00Z",
+                 "decisionMetadata": {"childId": "line-1", "decisionCode": "APPROVED"}}
+            ]}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path(format!("{prefix}cases/lookup")))
+        .and(header("Authorization", "Bearer token"))
+        .and(wiremock::matchers::body_json(
+            json!({"correlationId": "source /? # "}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": case_id, "correlationId": "source /? # ", "lastActivityAt": "2026-12-01T14:09:00Z"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/workstreams/explicit%20scope/resources"))
+        .and(header("Authorization", "Bearer token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&resources))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{prefix}cases/unknown-workstream")))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "code": "NOT_FOUND", "message": "Workstream not found"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let provider = Arc::new(RotatingProvider::new(vec![provider_token("token", None)]));
+    let client = OperonClient::new(provider_config(&server, provider)).unwrap();
+    let participants = client.participants().await.unwrap();
+    assert_eq!(
+        participants[0].state_ids,
+        Some(vec!["state-2".into(), "state-1".into()])
+    );
+    assert_eq!(participants[1].state_ids, None);
+    let legacy = client.get_observation_configuration(None).await.unwrap();
+    assert_eq!(legacy.operation_mode, "observation");
+    let workstream = client.workstream();
+    let config = workstream.get_configuration().await.unwrap();
+    assert_eq!(config.name, "Request review");
+    assert_eq!(config.resources[0].resource_id, "queue-1");
+    let mapped: Vec<_> = config
+        .states_for_system("system")
+        .into_iter()
+        .map(|state| state.id.as_deref().unwrap())
+        .collect();
+    assert_eq!(mapped, ["s-2", "s-1"]);
+    assert_eq!(
+        config.systems[0].state_ids,
+        Some(vec!["s-2".into(), "stale".into(), "s-1".into()])
+    );
+    for system in ["old", "empty", "SYSTEM", "UM"] {
+        assert!(config.states_for_system(system).is_empty());
+    }
+    assert_eq!(
+        client.list_observation_resources(None).await.unwrap()[0].resource_id,
+        "queue-1"
+    );
+    assert_eq!(
+        client
+            .list_observation_resources(Some(" explicit scope "))
+            .await
+            .unwrap()[0]
+            .resource_id,
+        "queue-1"
+    );
+    let cases = workstream.list_cases().await.unwrap();
+    assert_eq!(
+        cases[0].queue_resource_id.as_ref().unwrap().as_deref(),
+        Some("queue-1")
+    );
+    assert_eq!(cases[0].assignee_resource_id, Some(None));
+    assert_eq!(cases[1].assignee_resource_id, None);
+    assert_eq!(
+        serde_json::to_value(&cases).unwrap(),
+        json!([known, unknown])
+    );
+    assert_eq!(workstream.get_case(case_id).await.unwrap().id, case_id);
+    assert!(client
+        .get_observation_case("missing", None)
+        .await
+        .unwrap()
+        .is_none());
+    let lookup = workstream
+        .lookup_case_by_correlation_id("source /? # ")
+        .await
+        .unwrap();
+    assert_eq!(lookup.id, case_id);
+    assert_eq!(lookup.correlation_id.as_deref(), Some("source /? # "));
+    let error = client
+        .get_observation_case("unknown-workstream", None)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, OperonError::Api { message, .. } if message == "Workstream not found"));
+    assert!(matches!(
+        workstream.get_case("..").await,
+        Err(OperonError::Validation(_))
+    ));
+    let history = workstream
+        .get_case_history(case_id)
+        .await
+        .unwrap()
+        .state_history;
+    assert_eq!(history[0].active_time_seconds, Some(0));
+    assert!(history[0].timestamp < history[1].timestamp);
+    assert_eq!(
+        history[1]
+            .decision_metadata
+            .as_ref()
+            .unwrap()
+            .child_id
+            .as_deref(),
+        Some("line-1")
+    );
+    client.close().await;
+}
+
+#[tokio::test]
 async fn workstream_dataset_methods_use_token_workstream() {
     let server = MockServer::start().await;
 
@@ -1239,7 +1708,8 @@ async fn workstream_dataset_methods_use_token_workstream() {
             "participants": [{
                 "id": "p-1",
                 "did": "did:test:123",
-                "channelId": "wrk-1"
+                "channelId": "wrk-1",
+                "stateIds": ["state-2", "state-1"]
             }],
             "totalCount": 1,
             "page": 1,
@@ -1277,6 +1747,10 @@ async fn workstream_dataset_methods_use_token_workstream() {
 
     let participants = client.get_workstream_participants(None).await.unwrap();
     assert_eq!(participants.participants.len(), 1);
+    assert_eq!(
+        participants.participants[0].state_ids,
+        Some(vec!["state-2".into(), "state-1".into()])
+    );
     assert_eq!(
         participants.participants[0].workstream_id.as_deref(),
         Some("wrk-1")

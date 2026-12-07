@@ -370,7 +370,7 @@ async def test_validate_session_success() -> None:
     )
 
     with respx.mock(base_url="https://example.com") as mock:
-        mock.get("/api/v1/session/validate").return_value = Response(
+        mock.get("/api/v2/session/validate").return_value = Response(
             200,
             json={
                 "user_id": "user-1",

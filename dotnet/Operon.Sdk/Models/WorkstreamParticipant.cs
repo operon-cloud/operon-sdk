@@ -19,6 +19,9 @@ public sealed class WorkstreamParticipant
     public string? Type { get; set; }
     public string? CustomerId { get; set; }
 
+    /// <summary>Optional configured State IDs associated with the participant.</summary>
+    public string[]? StateIds { get; set; }
+
     public string? WorkstreamId
     {
         get => string.IsNullOrWhiteSpace(_workstreamId) ? null : _workstreamId;

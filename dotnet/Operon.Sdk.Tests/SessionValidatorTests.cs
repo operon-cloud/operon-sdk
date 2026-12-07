@@ -27,15 +27,21 @@ public sealed class SessionValidatorTests
         });
 
         var handler = new StubHttpMessageHandler();
-        handler.Enqueue(_ => StubHttpMessageHandler.Json(HttpStatusCode.OK, new
+        handler.Enqueue(request =>
         {
-            user_id = "user-1",
-            email = "user@example.com",
-            name = "User",
-            customer_id = "cust-1",
-            roles = new[] { "sandbox" },
-            feature_flags = new { demo = true }
-        }));
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal("/client-api/v2/session/validate", request.RequestUri!.AbsolutePath);
+            Assert.Equal("Bearer " + pat, request.Headers.Authorization?.ToString());
+            return StubHttpMessageHandler.Json(HttpStatusCode.OK, new
+            {
+                user_id = "user-1",
+                email = "user@example.com",
+                name = "User",
+                customer_id = "cust-1",
+                roles = new[] { "sandbox" },
+                feature_flags = new { demo = true }
+            });
+        });
 
         using var httpClient = new HttpClient(handler);
         var info = await SessionValidator.ValidateSessionAsync(

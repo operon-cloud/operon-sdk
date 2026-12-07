@@ -2,6 +2,22 @@
 
 All notable SDK changes are documented in this file.
 
+## Node.js, Python, Java, .NET, and Rust v2.0.0 - 2026-12-07
+
+- Added a credential-scoped Workstream client. Open a case with one movement
+  and optional tags. Report later movements, assignments, and decisions with
+  optional tags and your own actor, queue, and assignee IDs and names.
+- Reporting accepts an optional event ID. Receipts expose the supplied or
+  generated source event ID and the platform Case ID when available.
+- Added aggregate Workstream configuration, saved resources, case lists,
+  lookups by platform or source case ID, and case history. Configuration
+  includes System state mappings, and Participant responses retain `stateIds`.
+- Workflow helpers, session validation, and the default heartbeat now use
+  the V2 Client API. SDK errors retain the server's `request_id`. Case
+  summaries distinguish an explicitly cleared resource from an omitted one.
+- Decision reports support `childId`, including in case history. The SDK
+  quickstarts use the same examples as the four-tab customer workbook.
+
 ## Go v2.0.0 optional event IDs - 2026-12-07
 
 - `CreateCase`, `ReportMovement`, `ReportAssignment`, and `ReportDecision` now

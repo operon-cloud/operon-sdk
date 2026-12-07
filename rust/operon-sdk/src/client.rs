@@ -23,6 +23,13 @@ use crate::models::{
     Workstream, WorkstreamInteractionsResponse, WorkstreamParticipantsResponse, HEADER_OPERON_DID,
     HEADER_OPERON_PAYLOAD_HASH,
 };
+use crate::models::{
+    AssignmentRequest, DecisionRequest, FlatAssignmentRequest, FlatDecisionRequest,
+    FlatMovementRequest, MovementRequest, ObservationCaseDetail, ObservationCaseSummary,
+    ObservationConfiguration, ObservationReceipt, ObservationResource,
+};
+
+use crate::workflow::WorkstreamClient;
 
 const SELF_SIGN_PATH: &str = "v1/dids/self/sign";
 const TRANSACTION_PATH: &str = "v1/transactions";
@@ -199,6 +206,164 @@ impl OperonClient {
         self.init().await?;
         let token = self.token_with_context().await?;
         Ok(self.reference_catalog_for(&token).await?.participants)
+    }
+
+    /// Reports and reads workflow activity using the credential's Workstream scope.
+    pub fn workstream(&self) -> WorkstreamClient<'_> {
+        WorkstreamClient::new(self, None)
+    }
+
+    pub async fn submit_movement(
+        &self,
+        request: &MovementRequest,
+        workstream_id: Option<&str>,
+    ) -> Result<ObservationReceipt, OperonError> {
+        self.observation_request(Method::POST, "movements", workstream_id, Some(request))
+            .await
+    }
+
+    pub async fn submit_assignment(
+        &self,
+        request: &AssignmentRequest,
+        workstream_id: Option<&str>,
+    ) -> Result<ObservationReceipt, OperonError> {
+        self.observation_request(Method::POST, "assignments", workstream_id, Some(request))
+            .await
+    }
+
+    pub async fn submit_decision(
+        &self,
+        request: &DecisionRequest,
+        workstream_id: Option<&str>,
+    ) -> Result<ObservationReceipt, OperonError> {
+        self.observation_request(Method::POST, "decisions", workstream_id, Some(request))
+            .await
+    }
+
+    pub async fn submit_flat_movement(
+        &self,
+        request: &FlatMovementRequest,
+        workstream_id: Option<&str>,
+    ) -> Result<ObservationReceipt, OperonError> {
+        self.observation_request(Method::POST, "movements", workstream_id, Some(request))
+            .await
+    }
+
+    pub async fn submit_flat_assignment(
+        &self,
+        request: &FlatAssignmentRequest,
+        workstream_id: Option<&str>,
+    ) -> Result<ObservationReceipt, OperonError> {
+        self.observation_request(Method::POST, "assignments", workstream_id, Some(request))
+            .await
+    }
+
+    pub async fn submit_flat_decision(
+        &self,
+        request: &FlatDecisionRequest,
+        workstream_id: Option<&str>,
+    ) -> Result<ObservationReceipt, OperonError> {
+        self.observation_request(Method::POST, "decisions", workstream_id, Some(request))
+            .await
+    }
+
+    pub async fn get_observation_receipt(
+        &self,
+        receipt_id: &str,
+        workstream_id: Option<&str>,
+    ) -> Result<ObservationReceipt, OperonError> {
+        WorkstreamClient::new(self, workstream_id)
+            .get_receipt(receipt_id)
+            .await
+    }
+
+    pub async fn get_observation_configuration(
+        &self,
+        workstream_id: Option<&str>,
+    ) -> Result<ObservationConfiguration, OperonError> {
+        Ok(WorkstreamClient::new(self, workstream_id)
+            .get_configuration()
+            .await?
+            .into())
+    }
+
+    pub async fn list_observation_resources(
+        &self,
+        workstream_id: Option<&str>,
+    ) -> Result<Vec<ObservationResource>, OperonError> {
+        WorkstreamClient::new(self, workstream_id)
+            .list_resources()
+            .await
+    }
+
+    pub async fn list_observation_cases(
+        &self,
+        workstream_id: Option<&str>,
+    ) -> Result<Vec<ObservationCaseSummary>, OperonError> {
+        WorkstreamClient::new(self, workstream_id)
+            .list_cases()
+            .await
+    }
+
+    pub async fn get_observation_case(
+        &self,
+        case_id: &str,
+        workstream_id: Option<&str>,
+    ) -> Result<Option<ObservationCaseSummary>, OperonError> {
+        match WorkstreamClient::new(self, workstream_id)
+            .get_case(case_id)
+            .await
+        {
+            Ok(case) => Ok(Some(case)),
+            Err(OperonError::Api {
+                status: StatusCode::NOT_FOUND,
+                code: Some(code),
+                message,
+                ..
+            }) if code == "NOT_FOUND" && message == "Case not found" => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub async fn get_observation_case_history(
+        &self,
+        case_id: &str,
+        workstream_id: Option<&str>,
+    ) -> Result<ObservationCaseDetail, OperonError> {
+        WorkstreamClient::new(self, workstream_id)
+            .get_case_history(case_id)
+            .await
+    }
+
+    pub(crate) async fn observation_request<R: serde::de::DeserializeOwned, B: serde::Serialize>(
+        &self,
+        method: Method,
+        resource: &str,
+        workstream_id: Option<&str>,
+        body: Option<&B>,
+    ) -> Result<R, OperonError> {
+        self.init().await?;
+        let token = self.token_with_context().await?;
+        let target = workstream_id
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .or(token
+                .workstream_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty()))
+            .ok_or_else(|| OperonError::validation("workstream ID is required"))?;
+        let path = format!("v2/workstreams/{}/{resource}", encode(target));
+        let response = self
+            .authorized_json_request(method, &path, &token.value, body)
+            .await?;
+        if !response.status().is_success() {
+            return Err(decode_api_error(
+                response.status(),
+                response.text().await.ok(),
+            ));
+        }
+        response.json().await.map_err(OperonError::Transport)
     }
 
     pub async fn get_workstream(

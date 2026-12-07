@@ -1,6 +1,17 @@
 package cloud.operon.sdk;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import cloud.operon.sdk.Observations.AssignmentRequest;
+import cloud.operon.sdk.Observations.DecisionRequest;
+import cloud.operon.sdk.Observations.FlatAssignmentRequest;
+import cloud.operon.sdk.Observations.FlatDecisionRequest;
+import cloud.operon.sdk.Observations.FlatMovementRequest;
+import cloud.operon.sdk.Observations.MovementRequest;
+import cloud.operon.sdk.Observations.ObservationCaseDetail;
+import cloud.operon.sdk.Observations.ObservationCaseSummary;
+import cloud.operon.sdk.Observations.ObservationConfiguration;
+import cloud.operon.sdk.Observations.ObservationReceipt;
+import cloud.operon.sdk.Observations.ObservationResource;
 import cloud.operon.sdk.auth.ClientCredentialsManager;
 import cloud.operon.sdk.auth.Token;
 import cloud.operon.sdk.auth.TokenNormalizer;
@@ -36,6 +47,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -181,7 +193,8 @@ public final class OperonClient implements AutoCloseable {
                 item.status(),
                 item.customerId(),
                 item.workstreamId(),
-                item.workstreamName()
+                item.workstreamName(),
+                item.stateIds()
             ));
         }
         return summaries;
@@ -321,6 +334,118 @@ public final class OperonClient implements AutoCloseable {
             return Json.mapper().readValue(response.body(), Transaction.class);
         } catch (IOException ex) {
             throw new OperonException("decode transaction response: " + ex.getMessage(), ex);
+        }
+    }
+
+    /** Returns a workflow client that shares these credentials and this transport. */
+    public WorkstreamClient workstream() {
+        return workflowFor();
+    }
+
+    public ObservationReceipt submitMovement(
+        MovementRequest request, String... workstreamId
+    ) throws OperonException {
+        return workflowFor(workstreamId).postMovement(request);
+    }
+
+    public ObservationReceipt submitAssignment(
+        AssignmentRequest request, String... workstreamId
+    ) throws OperonException {
+        return workflowFor(workstreamId).postAssignment(request);
+    }
+
+    public ObservationReceipt submitDecision(
+        DecisionRequest request, String... workstreamId
+    ) throws OperonException {
+        return workflowFor(workstreamId).postDecision(request);
+    }
+
+    public ObservationReceipt submitFlatMovement(
+        FlatMovementRequest request, String... workstreamId
+    ) throws OperonException {
+        return workflowFor(workstreamId).postMovement(request);
+    }
+
+    public ObservationReceipt submitFlatAssignment(
+        FlatAssignmentRequest request, String... workstreamId
+    ) throws OperonException {
+        return workflowFor(workstreamId).postAssignment(request);
+    }
+
+    public ObservationReceipt submitFlatDecision(
+        FlatDecisionRequest request, String... workstreamId
+    ) throws OperonException {
+        return workflowFor(workstreamId).postDecision(request);
+    }
+
+    public ObservationReceipt getObservationReceipt(
+        String receiptId, String... workstreamId
+    ) throws OperonException {
+        return workflowFor(workstreamId).getReceipt(receiptId);
+    }
+
+    public ObservationConfiguration getObservationConfiguration(
+        String... workstreamId
+    ) throws OperonException {
+        var settings = workflowFor(workstreamId).getConfiguration();
+        return new ObservationConfiguration(
+            settings.workstreamId(), "observation", settings.capabilities(), settings.states(),
+            settings.movementReasons(), settings.decisionTypes(), settings.decisionReasons(), settings.systems()
+        );
+    }
+
+    public List<ObservationResource> listObservationResources(String... workstreamId) throws OperonException {
+        return workflowFor(workstreamId).listResources();
+    }
+
+    public List<ObservationCaseSummary> listObservationCases(String... workstreamId) throws OperonException {
+        return workflowFor(workstreamId).listCases();
+    }
+
+    /** Looks up an exact platform Case ID. A missing Case produces Optional.empty(). */
+    public Optional<ObservationCaseSummary> getObservationCase(String caseId, String... workstreamId) throws OperonException {
+        try {
+            return Optional.of(workflowFor(workstreamId).getCase(caseId));
+        } catch (OperonApiException ex) {
+            if (ex.getStatusCode() == 404 && "NOT_FOUND".equals(ex.getCode()) && "Case not found".equals(ex.getMessage())) {
+                return Optional.empty();
+            }
+            throw ex;
+        }
+    }
+
+    /** Returns Case Detail with its chronological event history. */
+    public ObservationCaseDetail getObservationCaseHistory(String caseId, String... workstreamId) throws OperonException {
+        return workflowFor(workstreamId).getCaseHistory(caseId);
+    }
+
+    private WorkstreamClient workflowFor(String... workstreamId) {
+        return new WorkstreamClient(this, firstNonEmpty(workstreamId));
+    }
+
+    <T> T workflowRequest(
+        String method, String resource, Object body, Class<T> resultType, String workstreamOverride
+    ) throws OperonException {
+        ensureInitialized();
+        Token token = getToken();
+        String workstream = firstNonEmpty(workstreamOverride, token.getWorkstreamId());
+        if (workstream == null) {
+            throw new OperonException("workstream ID is required");
+        }
+        String url = baseUrl + "/v2/workstreams/" + WorkstreamClient.encodePathSegment(workstream) + "/" + resource;
+        try {
+            HttpResponse<byte[]> response = HttpUtil.sendJson(
+                httpClient, method, url, body, token.getAccessToken(), config.getHttpTimeout()
+            );
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw ApiErrorDecoder.decode(response.statusCode(), response.body());
+            }
+            return Json.mapper().readValue(response.body(), resultType);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new OperonException("workflow request interrupted", ex);
+        } catch (IOException ex) {
+            throw new OperonException("workflow request failed", ex);
         }
     }
 
@@ -707,7 +832,10 @@ public final class OperonClient implements AutoCloseable {
                         node.path("status").asText(null),
                         node.path("customerId").asText(null),
                         firstNonEmpty(node.path("workstreamId").asText(null), node.path("channelId").asText(null)),
-                        node.path("workstreamName").asText(null)
+                        node.path("workstreamName").asText(null),
+                        node.hasNonNull("stateIds")
+                            ? Json.mapper().readerForListOf(String.class).readValue(node.get("stateIds").traverse())
+                            : null
                     ));
                 }
             }

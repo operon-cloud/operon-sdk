@@ -203,6 +203,7 @@ export interface ParticipantSummary {
   workstreamId?: string;
   channelId?: string;
   workstreamName?: string;
+  stateIds?: string[];
 }
 
 export interface WorkstreamState {
@@ -278,6 +279,7 @@ export interface WorkstreamParticipant {
   workstreamId?: string;
   workstreamName?: string;
   tags?: string[];
+  stateIds?: string[];
   createdAt?: Date;
   updatedAt?: Date;
   version?: number;

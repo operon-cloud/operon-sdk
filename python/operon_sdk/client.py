@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from hashlib import sha256
 from types import TracebackType
@@ -33,7 +34,23 @@ from .models import (
     build_key_id,
     canonical_signing_algorithm,
 )
+from .observations import (
+    AssignmentRequest,
+    DecisionRequest,
+    FlatAssignmentRequest,
+    FlatDecisionRequest,
+    FlatMovementRequest,
+    FlatObservationEvent,
+    MovementRequest,
+    ObservationCaseDetail,
+    ObservationCaseSummary,
+    ObservationConfiguration,
+    ObservationEvent,
+    ObservationReceipt,
+    ObservationResource,
+)
 from .transactions import build_transaction_submission
+from .workflow import WorkstreamClient
 
 HEADER_OPERON_DID = "X-Operon-DID"
 HEADER_OPERON_PAYLOAD_HASH = "X-Operon-Payload-Hash"
@@ -184,6 +201,127 @@ class OperonClient:
         await self.init()
         await self._ensure_reference_data()
         return [item.model_copy(deep=True) for item in self._participants]
+
+    def workstream(self) -> WorkstreamClient:
+        """Return the workflow client for the Workstream scoped to the credential."""
+        return self._workflow_for()
+
+    def _workflow_for(self, workstream_id: Optional[str] = None) -> WorkstreamClient:
+        return WorkstreamClient(self, _workstream_id=workstream_id)
+
+    async def submit_movement(
+        self, request: MovementRequest, workstream_id: Optional[str] = None
+    ) -> ObservationReceipt:
+        return await self._submit_observation("movements", workstream_id, request)
+
+    async def submit_assignment(
+        self, request: AssignmentRequest, workstream_id: Optional[str] = None
+    ) -> ObservationReceipt:
+        return await self._submit_observation("assignments", workstream_id, request)
+
+    async def submit_decision(
+        self, request: DecisionRequest, workstream_id: Optional[str] = None
+    ) -> ObservationReceipt:
+        return await self._submit_observation("decisions", workstream_id, request)
+
+    async def submit_flat_movement(
+        self, request: FlatMovementRequest, workstream_id: Optional[str] = None
+    ) -> ObservationReceipt:
+        return await self._submit_observation("movements", workstream_id, request)
+
+    async def submit_flat_assignment(
+        self, request: FlatAssignmentRequest, workstream_id: Optional[str] = None
+    ) -> ObservationReceipt:
+        return await self._submit_observation("assignments", workstream_id, request)
+
+    async def submit_flat_decision(
+        self, request: FlatDecisionRequest, workstream_id: Optional[str] = None
+    ) -> ObservationReceipt:
+        return await self._submit_observation("decisions", workstream_id, request)
+
+    async def _submit_observation(
+        self,
+        resource: str,
+        workstream_id: Optional[str],
+        request: ObservationEvent | FlatObservationEvent,
+        tags: Optional[Sequence[str]] = None,
+    ) -> ObservationReceipt:
+        body = request.model_dump(mode="json", by_alias=True, exclude_none=True)
+        if body.get("eventCorrelationId") == "":
+            del body["eventCorrelationId"]
+        if tags:
+            body["tags"] = list(tags)
+        response = await self._observation_request("POST", resource, workstream_id, body)
+        return ObservationReceipt.model_validate(response.json())
+
+    async def get_observation_receipt(
+        self, receipt_id: str, workstream_id: Optional[str] = None
+    ) -> ObservationReceipt:
+        return await self._workflow_for(workstream_id).get_receipt(receipt_id)
+
+    async def get_observation_configuration(
+        self, workstream_id: Optional[str] = None
+    ) -> ObservationConfiguration:
+        configuration = await self._workflow_for(workstream_id).get_configuration()
+        return ObservationConfiguration.model_validate(
+            {
+                **configuration.model_dump(exclude={"name", "resources"}),
+                "operation_mode": "observation",
+            }
+        )
+
+    async def list_observation_resources(
+        self, workstream_id: Optional[str] = None
+    ) -> list[ObservationResource]:
+        return await self._workflow_for(workstream_id).list_resources()
+
+    async def list_observation_cases(
+        self, workstream_id: Optional[str] = None
+    ) -> list[ObservationCaseSummary]:
+        return await self._workflow_for(workstream_id).list_cases()
+
+    async def get_observation_case(
+        self, case_id: str, workstream_id: Optional[str] = None
+    ) -> Optional[ObservationCaseSummary]:
+        """Look up a platform Case ID and return None for an empty result."""
+        try:
+            return await self._workflow_for(workstream_id).get_case(case_id)
+        except ApiError as error:
+            if (
+                error.status_code == 404
+                and error.code == "NOT_FOUND"
+                and str(error) == "Case not found"
+            ):
+                return None
+            raise
+
+    async def get_observation_case_history(
+        self, case_id: str, workstream_id: Optional[str] = None
+    ) -> ObservationCaseDetail:
+        """Return public Case Detail with its chronological event history."""
+        return await self._workflow_for(workstream_id).get_case_history(case_id)
+
+    async def _observation_request(
+        self,
+        method: str,
+        resource: str,
+        workstream_id: Optional[str],
+        body: Optional[dict[str, Any]] = None,
+    ) -> httpx.Response:
+        token = await self._token()
+        self._start_heartbeat()
+        target = (workstream_id or "").strip() or (token.workstream_id or "").strip()
+        if not target:
+            raise ValidationError("workstream ID is required")
+        response = await self._authorized_json_request(
+            method=method,
+            path=f"/v2/workstreams/{quote(target, safe='')}/{resource}",
+            token=token.value,
+            payload=body,
+        )
+        if not response.is_success:
+            raise ApiError.from_response(response)
+        return response
 
     async def get_workstream(self, workstream_id: Optional[str] = None) -> Workstream:
         """Return workstream details, defaulting to token-scoped workstream."""

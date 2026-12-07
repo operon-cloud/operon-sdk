@@ -508,6 +508,35 @@ public sealed class OperonClientTests
     }
 
     [Fact]
+    public async Task ObservationDecisionPostsSourceCodeAndReadsReceipt()
+    {
+        var provider = new StaticTokenProvider(Token("bearer", "did:test:source", "ws"));
+        var config = new OperonConfig(tokenProvider: provider);
+        var handler = new StubHttpMessageHandler();
+        handler.Enqueue(request =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.EndsWith("/v2/workstreams/ws/decisions", request.RequestUri!.AbsolutePath);
+            Assert.Equal("Bearer bearer", request.Headers.Authorization!.ToString());
+            using var document = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            Assert.Equal("APPROVED", document.RootElement.GetProperty("decision").GetProperty("sourceCode").GetString());
+            Assert.Equal(0, document.RootElement.GetProperty("sourceSequence").GetInt64());
+            Assert.False(document.RootElement.TryGetProperty("reason", out _));
+            return StubHttpMessageHandler.Json(HttpStatusCode.Accepted, new {
+                receiptId = "r", sourceEventId = "e", caseCorrelationId = "c",
+                acceptedAt = "2026-12-01T14:09:00Z", status = "accepted"
+            });
+        });
+        using var httpClient = CreateHttpClient(config, handler);
+        await using var client = new OperonClient(config, httpClient);
+        var result = await client.SubmitDecisionAsync(new DecisionRequest {
+            SourceEventId = "e", CaseCorrelationId = "c", OccurredAt = DateTimeOffset.Parse("2026-12-01T14:09:00Z"),
+            SourceSequence = 0, Decision = new ObservationSourceValue { SourceCode = "APPROVED" }
+        });
+        Assert.Equal("r", result.ReceiptId);
+    }
+
+    [Fact]
     public async Task GetWorkstreamAsync_DecodesCompleteStateCatalog()
     {
         var provider = new StaticTokenProvider(Token("provider-token", "did:test:source", "wstr-state"));
@@ -545,7 +574,7 @@ public sealed class OperonClientTests
         var heartbeatRequests = 0;
         handler.Enqueue(request =>
         {
-            Assert.EndsWith("/v1/session/heartbeat", request.RequestUri!.AbsolutePath, StringComparison.Ordinal);
+            Assert.EndsWith("/v2/session/heartbeat", request.RequestUri!.AbsolutePath, StringComparison.Ordinal);
             Interlocked.Increment(ref heartbeatRequests);
             return new HttpResponseMessage(HttpStatusCode.Unauthorized);
         });

@@ -47,7 +47,7 @@ public final class SessionValidator {
         }
 
         HttpRequest request = HttpRequest.newBuilder()
-            .uri(URI.create(baseUrl + "/v1/session/validate"))
+            .uri(URI.create(baseUrl + "/v2/session/validate"))
             .timeout(Config.DEFAULT_HTTP_TIMEOUT)
             .header("Authorization", "Bearer " + normalizedPat)
             .header("Accept", "application/json")

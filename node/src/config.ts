@@ -176,7 +176,7 @@ export function createConfig(input: OperonConfigInput): OperonConfig {
         : DEFAULT_HEARTBEAT_TIMEOUT_MS;
     const rawHeartbeat = trimAndRemoveTrailingSlash(
       input.sessionHeartbeatUrl,
-      `${baseUrl}/v1/session/heartbeat`
+      `${baseUrl}/v2/session/heartbeat`
     );
     sessionHeartbeatUrl = ensureURL(rawHeartbeat, 'sessionHeartbeatUrl');
   }

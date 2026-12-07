@@ -5,6 +5,10 @@ import type {
   WorkstreamState
 } from './types.js';
 
+export function decodeParticipantStateIds(value: unknown): string[] | undefined {
+  return Array.isArray(value) && value.every((id) => typeof id === 'string') ? value : undefined;
+}
+
 export function decodeWorkstream(payload: Record<string, unknown>): Workstream {
   const states = Array.isArray(payload.states)
     ? payload.states

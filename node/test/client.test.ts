@@ -752,7 +752,7 @@ describe('OperonClient', () => {
   });
 
   test('heartbeat forces token refresh when unauthorized', async () => {
-    const heartbeatUrl = `${BASE_URL}/v1/session/heartbeat`;
+    const heartbeatUrl = `${BASE_URL}/v2/session/heartbeat`;
     let tokenCounter = 0;
     let heartbeatCalls = 0;
 
@@ -809,7 +809,7 @@ describe('OperonClient', () => {
   });
 
   test('heartbeat falls back to normal provider acquisition after 401 without immediate retry', async () => {
-    const heartbeatUrl = `${BASE_URL}/v1/session/heartbeat`;
+    const heartbeatUrl = `${BASE_URL}/v2/session/heartbeat`;
     let resolveRefresh!: () => void;
     const refreshed = new Promise<void>((resolve) => {
       resolveRefresh = resolve;

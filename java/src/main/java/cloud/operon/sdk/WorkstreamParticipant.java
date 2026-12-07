@@ -20,6 +20,15 @@ public record WorkstreamParticipant(
     List<String> tags,
     Instant createdAt,
     Instant updatedAt,
-    Integer version
+    Integer version,
+    List<String> stateIds
 ) {
+    public WorkstreamParticipant(
+        String id, String did, String name, String description, String url, String status, String type,
+        String customerId, String workstreamId, String workstreamName, List<String> tags,
+        Instant createdAt, Instant updatedAt, Integer version
+    ) {
+        this(id, did, name, description, url, status, type, customerId, workstreamId, workstreamName,
+            tags, createdAt, updatedAt, version, null);
+    }
 }

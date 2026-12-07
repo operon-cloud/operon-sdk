@@ -25,6 +25,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -32,6 +33,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -84,6 +86,7 @@ class OperonClientTest {
         server.createContext("/client-api/v1/workstreams/wstr-1/interactions", workstreamInteractionsHandler);
         server.createContext("/client-api/v1/workstreams/wstr-1/participants", workstreamParticipantsHandler);
         server.createContext("/client-api/v1/session/heartbeat", heartbeatHandler);
+        server.createContext("/client-api/v2/session/heartbeat", heartbeatHandler);
         server.start();
 
         baseUri = URI.create("http://localhost:" + server.getAddress().getPort());
@@ -396,7 +399,6 @@ class OperonClientTest {
             .disableSelfSign(true)
             .sessionHeartbeatInterval(Duration.ofMinutes(1))
             .sessionHeartbeatTimeout(Duration.ofSeconds(2))
-            .sessionHeartbeatUrl(baseUri + "/client-api/v1/session/heartbeat")
             .build();
 
         try (OperonClient client = new OperonClient(config)) {
@@ -815,6 +817,353 @@ class OperonClientTest {
             assertTrue(!submission.has(field), () -> field + " must be omitted");
         }
         assertEquals("did:test:source#keys-1", submission.path("signature").path("keyId").asText());
+    }
+
+    @Test
+    void observationDecisionUsesSourceCodeAndScopedToken() throws Exception {
+        AtomicReference<String> authorization = new AtomicReference<>();
+        AtomicReference<String> body = new AtomicReference<>();
+        server.createContext("/client-api/v2/workstreams/override/decisions", exchange -> {
+            authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            respond(exchange, 202, """
+                {"receiptId":"r","sourceEventId":"e","caseCorrelationId":"c",
+                 "acceptedAt":"2026-12-01T14:09:00Z","status":"accepted"}""");
+        });
+        Config config = providerConfig(() -> token("bearer", null, "ws")).build();
+        try (OperonClient client = new OperonClient(config)) {
+            var request = new Observations.DecisionRequest("e", "c", Instant.parse("2026-12-01T14:09:00Z"),
+                0L, null, null, new Observations.ObservationSourceValue("APPROVED", null), null, null);
+            assertEquals("r", client.submitDecision(request, "", "override").receiptId());
+        }
+        assertEquals("Bearer bearer", authorization.get());
+        assertEquals(Json.mapper().readTree("""
+            {"sourceEventId":"e","caseCorrelationId":"c","occurredAt":"2026-12-01T14:09:00Z",
+             "sourceSequence":0,"decision":{"sourceCode":"APPROVED"}}"""), Json.mapper().readTree(body.get()));
+    }
+
+    @Test
+    void flatObservationsUseScopedRoutesAndDecodeCaseHistory() throws Exception {
+        String token = "eyJhbGciOiJub25lIn0." + Base64.getUrlEncoder().withoutPadding().encodeToString(
+            "{\"workstream_id\":\"ws/1 a\",\"api_capabilities\":[\"observations\"]}".getBytes(StandardCharsets.UTF_8)
+        ) + ".test";
+        tokenHandler.delegate = exchange -> {
+            tokenCalls.incrementAndGet();
+            respond(exchange, 200, "{\"access_token\":\"" + token + "\",\"expires_in\":300}");
+        };
+        String stamp = "2026-12-04T17:05:09Z";
+        Instant occurred = Instant.parse(stamp);
+        String caseId = "case+part &é";
+        String casePath = "cases/case%2Bpart%20%26%C3%A9";
+        String start = "/gateway/client-api/v2/workstreams/ws%2F1%20a/";
+        String summary = """
+            {"id":"case+part &é","lastActivityAt":"2026-12-04T17:05:09Z",
+             "queueResourceId":null,"systemId":"sys"}
+            """;
+        String receipt = """
+            {"receiptId":"r/1","sourceEventId":"event","caseCorrelationId":"source",
+             "acceptedAt":"2026-12-04T17:05:09Z","status":"accepted"}
+            """;
+        Map<String, String> responses = Map.of(
+            "POST " + start + "movements", receipt,
+            "POST " + start + "assignments", receipt,
+            "POST " + start + "decisions", receipt,
+            "GET " + start + "resources", "{\"resources\":[{\"resourceId\":\"q\",\"externalId\":\"queue\"}]}",
+            "GET " + start + "configuration", """
+                {"workstreamId":"ws/1 a","capabilities":{"movements":true},
+                 "states":[{"id":"s1"},{"id":"s2"}],"movementReasons":[],"decisionTypes":[],"decisionReasons":[],
+                 "systems":[{"id":"sys","stateIds":["s2","unknown","s1"]},{"id":"unmapped"}]}
+                """,
+            "GET " + start + "cases", "{\"cases\":[" + summary + ", {\"id\":\"other\",\"assigneeResourceId\":\"r\"}]}",
+            "GET " + start + casePath, summary,
+            "GET " + start + casePath + "/history", """
+                {"case":{"caseId":"case+part &é","stateHistory":[
+                  {"eventId":"movement","type":"movement","timestamp":"2026-12-04T17:05:09Z","activeTimeSeconds":0},
+                  {"eventId":"decision","type":"decision","timestamp":"2026-12-04T17:06:00Z",
+                   "decisionMetadata":{"decisionCode":"CUSTOM","childId":"line"}}]}}
+                """
+        );
+        Map<String, String> requests = new ConcurrentHashMap<>();
+        Map<String, String> authorizations = new ConcurrentHashMap<>();
+        server.createContext("/gateway/client-api/v2/workstreams/", exchange -> {
+            String key = exchange.getRequestMethod() + " " + exchange.getRequestURI().toASCIIString();
+            requests.put(key, new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            authorizations.put(key, exchange.getRequestHeaders().getFirst("Authorization"));
+            if (key.equals("GET " + start + "receipts/r%2F1")) {
+                respond(exchange, 404, "{\"code\":\"NOT_FOUND\",\"message\":\"no longer available\",\"request_id\":\"req-1\"}");
+            } else if (key.equals("GET " + start + "cases/absent")) {
+                respond(exchange, 404, "{\"code\":\"NOT_FOUND\",\"message\":\"Case not found\"}");
+            } else if (responses.containsKey(key)) {
+                respond(exchange, key.startsWith("POST ") ? 201 : 200, responses.get(key));
+            } else {
+                respond(exchange, 400, "{\"message\":\"unexpected test request\"}");
+            }
+        });
+        Config config = Config.builder().baseUrl(baseUri + "/gateway/client-api/")
+            .tokenUrl(baseUri + "/oauth2/token").clientId("client").clientSecret("secret").build();
+        try (OperonClient client = new OperonClient(config)) {
+            var settings = client.getObservationConfiguration();
+            assertEquals("observation", settings.operationMode());
+            assertEquals(List.of("s2", "s1"), settings.statesForSystem("sys").stream().map(Observations.ObservationCatalogEntry::id).toList());
+            assertEquals(List.of(), settings.statesForSystem("unmapped"));
+            assertEquals(List.of(), settings.statesForSystem("SYS"));
+            assertEquals("q", client.listObservationResources().get(0).resourceId());
+            client.submitFlatMovement(new Observations.FlatMovementRequest(
+                "event", "source", occurred, null, 0L, "REVIEW", null, null, null, "sys", null, null, null, null
+            ));
+            client.submitFlatAssignment(new Observations.FlatAssignmentRequest(
+                "event", "source", occurred, null, null, "set", "q", "clear", null
+            ));
+            var saved = client.submitFlatDecision(new Observations.FlatDecisionRequest(
+                "event", "source", occurred, "r", null, "CUSTOM", null, null, null, null, null, null, null, null, "line"
+            ));
+            assertEquals("accepted", saved.status());
+            var cases = client.listObservationCases();
+            var first = cases.get(0);
+            assertEquals(new Observations.ObservationCaseResourceId(true, null), first.queueResourceId());
+            assertEquals(new Observations.ObservationCaseResourceId(false, null), first.assigneeResourceId());
+            assertEquals(new Observations.ObservationCaseResourceId(true, "r"), cases.get(1).assigneeResourceId());
+            assertEquals(Json.mapper().readTree(summary), Json.mapper().valueToTree(first));
+            assertEquals(first, client.getObservationCase(caseId).orElseThrow());
+            assertTrue(client.getObservationCase("absent").isEmpty());
+            var history = client.getObservationCaseHistory(caseId).stateHistory();
+            assertEquals(0L, history.get(0).activeTimeSeconds());
+            assertEquals(occurred, history.get(0).timestamp());
+            assertTrue(history.get(0).timestamp().isBefore(history.get(1).timestamp()));
+            assertEquals("decision", history.get(1).type());
+            assertEquals("line", history.get(1).decisionMetadata().childId());
+            OperonApiException missing = assertThrows(OperonApiException.class, () -> client.getObservationReceipt(saved.receiptId()));
+            assertEquals(404, missing.getStatusCode());
+            assertEquals("NOT_FOUND", missing.getCode());
+            assertEquals("req-1", missing.getRequestId());
+        }
+        String fields = "\"eventCorrelationId\":\"event\",\"caseCorrelationId\":\"source\",\"occurredAt\":\"" + stamp + "\",";
+        Map<String, String> writes = Map.of(
+            "movements", "\"stateCode\":\"REVIEW\",\"systemId\":\"sys\",\"activeTimeSeconds\":0",
+            "assignments", "\"queueOperation\":\"set\",\"queueResourceId\":\"q\",\"assigneeOperation\":\"clear\"",
+            "decisions", "\"decisionCode\":\"CUSTOM\",\"childId\":\"line\",\"actorResourceId\":\"r\""
+        );
+        for (var write : writes.entrySet()) {
+            assertEquals(Json.mapper().readTree("{" + fields + write.getValue() + "}"),
+                Json.mapper().readTree(requests.get("POST " + start + write.getKey())));
+        }
+        assertTrue(authorizations.values().stream().allMatch(value -> value.equals("Bearer " + token)));
+        assertEquals(1, tokenCalls.get());
+    }
+
+    @Test
+    void workflowReportsTaggedEventsAndOmitsBlankEventIds() throws Exception {
+        String start = "/client-api/v2/workstreams/ws/";
+        String timestamp = "2026-11-25T21:14:27.815824798Z";
+        Instant occurredAt = Instant.parse(timestamp);
+        List<JsonNode> requests = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<String> paths = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<String> authorization = new java.util.concurrent.CopyOnWriteArrayList<>();
+        server.createContext(start, exchange -> {
+            paths.add(exchange.getRequestMethod() + " " + exchange.getRequestURI());
+            authorization.add(exchange.getRequestHeaders().getFirst("Authorization"));
+            JsonNode request = Json.mapper().readTree(exchange.getRequestBody());
+            requests.add(request);
+            String sourceEventId = request.path("eventCorrelationId").asText("generated");
+            respond(exchange, 202, Json.mapper().writeValueAsString(Map.of(
+                "receiptId", "receipt-1", "sourceEventId", sourceEventId, "status", "accepted",
+                "caseCorrelationId", "REQ-001", "caseId", "case-1", "acceptedAt", timestamp
+            )));
+        });
+        Config config = providerConfig(() -> token("bearer", null, "ws")).build();
+        try (OperonClient client = new OperonClient(config)) {
+            var workflow = client.workstream();
+            var first = workflow.createCase(
+                Movement.builder("REQ-001", occurredAt)
+                    .eventCorrelationId("REQ-001-0001")
+                    .actorExternalId("requester")
+                    .actorName("Maya Patel")
+                    .stateCode("DRAFT")
+                    .stateName("Draft")
+                    .build(),
+                "lineOfBusiness:Services", "customerCategory:Enterprise"
+            );
+            assertEquals("REQ-001-0001", first.sourceEventId());
+            assertEquals("case-1", first.caseId());
+            assertEquals("REQ-001", first.caseCorrelationId());
+            assertEquals("accepted", first.status());
+            assertEquals(occurredAt, first.acceptedAt());
+
+            var movement = workflow.reportMovement(Movement.builder("REQ-001", occurredAt)
+                .actorResourceId("r")
+                .actorName("Maya Patel")
+                .activeTimeSeconds(0)
+                .stateId("s")
+                .systemId("sys")
+                .reasonCode("READY")
+                .reasonName("Ready")
+                .build());
+            assertEquals("generated", movement.sourceEventId());
+
+            var assignment = workflow.reportAssignment(Assignment.builder("REQ-001", occurredAt)
+                .eventCorrelationId(" \t")
+                .actorExternalId("coordinator")
+                .queueOperation(AssignmentOperation.SET)
+                .queueExternalId("review")
+                .queueName("Review Queue")
+                .assigneeOperation(AssignmentOperation.SET)
+                .assigneeExternalId("reviewer")
+                .assigneeName("Elena Ruiz")
+                .build(), "team:Review");
+            assertEquals("generated", assignment.sourceEventId());
+
+            var decision = workflow.reportDecision(Decision.builder("REQ-001", occurredAt)
+                .eventCorrelationId(" REQ-001-0007 ")
+                .decisionTypeId("d")
+                .childId("item-1")
+                .build(), "priority:expedited");
+            assertEquals(" REQ-001-0007 ", decision.sourceEventId());
+
+            workflow.reportAssignment(Assignment.builder("REQ-001", occurredAt)
+                .assigneeOperation(AssignmentOperation.CLEAR)
+                .build());
+            workflow.reportDecision(Decision.builder("REQ-001", occurredAt)
+                .eventCorrelationId("")
+                .decisionCode("APPROVED")
+                .build());
+        }
+        assertEquals(
+            List.of("movements", "movements", "assignments", "decisions", "assignments", "decisions")
+                .stream().map(resource -> "POST " + start + resource).toList(),
+            paths
+        );
+        assertTrue(authorization.stream().allMatch("Bearer bearer"::equals));
+        List<String> bodies = List.of(
+            """
+                "eventCorrelationId":"REQ-001-0001","actorExternalId":"requester","actorName":"Maya Patel",
+                "stateCode":"DRAFT","stateName":"Draft","tags":["lineOfBusiness:Services","customerCategory:Enterprise"]
+                """,
+            """
+                "actorResourceId":"r","actorName":"Maya Patel","activeTimeSeconds":0,"stateId":"s","systemId":"sys",
+                "reasonCode":"READY","reasonName":"Ready"
+                """,
+            """
+                "actorExternalId":"coordinator","queueOperation":"set","queueExternalId":"review",
+                "queueName":"Review Queue","assigneeOperation":"set","assigneeExternalId":"reviewer",
+                "assigneeName":"Elena Ruiz","tags":["team:Review"]
+                """,
+            """
+                "eventCorrelationId":" REQ-001-0007 ","decisionTypeId":"d","childId":"item-1","tags":["priority:expedited"]
+                """,
+            "\"assigneeOperation\":\"clear\"",
+            "\"decisionCode\":\"APPROVED\""
+        );
+        for (int i = 0; i < bodies.size(); i++) {
+            assertEquals(Json.mapper().readTree(
+                "{\"caseCorrelationId\":\"REQ-001\",\"occurredAt\":\"" + timestamp + "\"," + bodies.get(i) + "}"
+            ), requests.get(i));
+        }
+    }
+
+    @Test
+    void workflowReadsConfigurationCasesAndReceipts() throws Exception {
+        String start = "/client-api/v2/workstreams/ws/";
+        String correlationId = "1 +/é";
+        String summary = """
+            {"id":"case-1","correlationId":"1 +/é","lastKnownStateId":"s1","assigneeResourceId":"r"}
+            """;
+        var expected = Map.of(
+            "GET " + start + "configuration", """
+                {"workstreamId":"ws","name":"Request Review","capabilities":{"assignments":true},
+                 "states":[{"id":"s1","displayName":"Draft"}],"systems":[{"id":"sys","stateIds":["unknown","s1"]}],
+                 "movementReasons":[],"decisionTypes":[],"decisionReasons":[],
+                 "resources":[{"resourceId":"r","externalId":"reviewer","externalSource":"did:example:claims"}]}
+                """,
+            "GET " + start + "resources", "{\"resources\":[{\"resourceId\":\"r\",\"displayName\":\"Reviewer\"}]}",
+            "GET " + start + "cases", "{\"cases\":[" + summary + "]}",
+            "GET " + start + "cases/case-1", summary,
+            "POST " + start + "cases/lookup", summary,
+            "GET " + start + "cases/case-1/history", """
+                {"case":{"caseId":"case-1","currentState":"Draft","stateHistory":[
+                 {"eventId":"event-1","timestamp":"2026-11-25T21:14:27Z","type":"assignment",
+                  "assigneeExternalId":"reviewer","activeTimeSeconds":0}
+                ]}}
+                """,
+            "GET " + start + "receipts/receipt-1", """
+                {"receiptId":"receipt-1","caseId":"case-1","sourceEventId":"event-1",
+                 "caseCorrelationId":"1 +/é","status":"failed","failureCode":"REJECTED"}
+                """
+        );
+        Map<String, String> requests = new ConcurrentHashMap<>();
+        server.createContext("/client-api/v2/workstreams/", exchange -> {
+            String key = exchange.getRequestMethod() + " " + exchange.getRequestURI();
+            requests.put(key, new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            if (expected.containsKey(key)) {
+                respond(exchange, 200, expected.get(key));
+            } else if (key.equals("GET " + start + "cases/absent")) {
+                respond(exchange, 404, """
+                    {"code":"NOT_FOUND","message":"Case not found","request_id":"req-2","details":{"caseId":"absent"}}
+                    """);
+            } else {
+                respond(exchange, 404, "{\"code\":\"NOT_FOUND\",\"message\":\"Workstream not found\"}");
+            }
+        });
+        Config config = providerConfig(() -> token("bearer", null, "ws")).build();
+        try (OperonClient client = new OperonClient(config)) {
+            var workflow = client.workstream();
+            var settings = workflow.getConfiguration();
+            assertEquals("Request Review", settings.name());
+            assertEquals("reviewer", settings.resources().get(0).externalId());
+            assertTrue(settings.capabilities().assignments());
+            assertEquals(List.of("s1"), settings.statesForSystem("sys").stream()
+                .map(Observations.ObservationCatalogEntry::id).toList());
+            assertEquals("Reviewer", workflow.listResources().get(0).displayName());
+            var first = workflow.listCases().get(0);
+            assertEquals(first, workflow.getCase("case-1"));
+            assertEquals(first, workflow.lookupCaseByCorrelationId(correlationId));
+            var history = workflow.getCaseHistory("case-1");
+            assertEquals("Draft", history.currentState());
+            assertEquals("reviewer", history.stateHistory().get(0).assigneeExternalId());
+            assertEquals(0L, history.stateHistory().get(0).activeTimeSeconds());
+            var receipt = workflow.getReceipt("receipt-1");
+            assertEquals("event-1", receipt.sourceEventId());
+            assertEquals("case-1", receipt.caseId());
+            assertEquals("REJECTED", receipt.failureCode());
+            var missing = assertThrows(OperonApiException.class, () -> workflow.getCase("absent"));
+            assertEquals(404, missing.getStatusCode());
+            assertEquals("NOT_FOUND", missing.getCode());
+            assertEquals("req-2", missing.getRequestId());
+            assertEquals("absent", missing.getDetails().path("caseId").asText());
+            assertTrue(client.getObservationCase("absent").isEmpty());
+            var missingScope = assertThrows(OperonApiException.class, () -> client.getObservationCase("absent", "other"));
+            assertEquals("Workstream not found", missingScope.getMessage());
+            assertThrows(OperonException.class, () -> workflow.getCase(".."));
+            assertThrows(OperonException.class, () -> workflow.getCaseHistory(""));
+        }
+        assertEquals(Json.mapper().readTree("{\"correlationId\":\"1 +/é\"}"),
+            Json.mapper().readTree(requests.get("POST " + start + "cases/lookup")));
+        assertTrue(requests.keySet().containsAll(expected.keySet()));
+        assertEquals(expected.size() + 2, requests.size());
+    }
+
+    @Test
+    void participantStateIdsSurviveClientPatAndCachePaths() throws Exception {
+        String participants = """
+            [{"id":"mapped","did":"did:test:mapped","stateIds":["s2","s1"]},
+             {"id":"empty","did":"did:test:empty","stateIds":[]},
+             {"id":"omitted","did":"did:test:omitted"}]
+            """;
+        participantsHandler.delegate = exchange -> respond(exchange, 200, "{\"data\":" + participants + "}");
+        workstreamParticipantsHandler.delegate = exchange -> respond(exchange, 200, "{\"participants\":" + participants + "}");
+        Config config = Config.builder().baseUrl(baseUri + "/client-api").tokenUrl(baseUri + "/oauth2/token")
+            .clientId("client").clientSecret("secret").build();
+        try (OperonClient client = new OperonClient(config)) {
+            var summaries = client.participants().stream().collect(java.util.stream.Collectors.toMap(ParticipantSummary::id, item -> item));
+            assertEquals(List.of("s2", "s1"), summaries.get("mapped").stateIds());
+            assertEquals(List.of(), summaries.get("empty").stateIds());
+            assertNull(summaries.get("omitted").stateIds());
+            assertThrows(UnsupportedOperationException.class, () -> summaries.get("mapped").stateIds().add("mutation"));
+            var direct = client.getWorkstreamParticipants();
+            assertEquals(List.of("s2", "s1"), direct.participants().get(0).stateIds());
+            assertEquals(direct, PatHelpers.fetchWorkstreamParticipants(
+                new WorkstreamDataConfig(baseUri + "/client-api", HttpClient.newHttpClient()), buildToken()
+            ));
+        }
     }
 
     private Config.Builder providerConfig(TokenProvider provider) {

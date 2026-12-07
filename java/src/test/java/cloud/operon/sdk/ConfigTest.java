@@ -140,6 +140,6 @@ class ConfigTest {
 
         assertEquals(Duration.ofSeconds(60), config.getSessionHeartbeatInterval());
         assertEquals(Duration.ofSeconds(10), config.getSessionHeartbeatTimeout());
-        assertEquals("https://example.com/client-api/v1/session/heartbeat", config.getSessionHeartbeatUrl());
+        assertEquals("https://example.com/client-api/v2/session/heartbeat", config.getSessionHeartbeatUrl());
     }
 }

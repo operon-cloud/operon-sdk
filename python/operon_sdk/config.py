@@ -111,7 +111,7 @@ class OperonConfig:
             if self.session_heartbeat_url and self.session_heartbeat_url.strip():
                 self.session_heartbeat_url = _normalise_token(self.session_heartbeat_url.strip())
             else:
-                self.session_heartbeat_url = f"{self.base_url}/v1/session/heartbeat"
+                self.session_heartbeat_url = f"{self.base_url}/v2/session/heartbeat"
         else:
             self.session_heartbeat_timeout = 0.0
             self.session_heartbeat_url = ""

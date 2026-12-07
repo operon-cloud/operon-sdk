@@ -1,3 +1,6 @@
+mod observations;
+pub use observations::*;
+
 use std::collections::HashMap;
 
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -347,6 +350,8 @@ pub struct ParticipantSummary {
         skip_serializing_if = "Option::is_none"
     )]
     pub workstream_name: Option<String>,
+    #[serde(rename = "stateIds", default, skip_serializing_if = "Option::is_none")]
+    pub state_ids: Option<Vec<String>>,
 }
 
 impl ParticipantSummary {
@@ -1114,6 +1119,8 @@ pub struct WorkstreamParticipant {
     pub workstream_name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    #[serde(rename = "stateIds", default, skip_serializing_if = "Option::is_none")]
+    pub state_ids: Option<Vec<String>>,
     #[serde(rename = "createdAt", default, skip_serializing_if = "Option::is_none")]
     pub created_at: Option<String>,
     #[serde(rename = "updatedAt", default, skip_serializing_if = "Option::is_none")]

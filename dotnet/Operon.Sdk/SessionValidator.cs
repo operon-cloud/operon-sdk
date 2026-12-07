@@ -45,7 +45,7 @@ public static class SessionValidator
         {
             using var request = new HttpRequestMessage(
                 HttpMethod.Get,
-                new Uri(normalized.BaseUri, "v1/session/validate"));
+                new Uri(normalized.BaseUri, "v2/session/validate"));
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", pat.Trim());
 

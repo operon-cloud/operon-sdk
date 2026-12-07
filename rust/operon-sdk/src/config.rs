@@ -214,11 +214,16 @@ impl OperonConfigBuilder {
             let timeout = self
                 .session_heartbeat_timeout
                 .unwrap_or(DEFAULT_HEARTBEAT_TIMEOUT);
-            let url = explicit_heartbeat_url.unwrap_or_else(|| {
-                let mut built = base_url.clone();
-                built.set_path("v1/session/heartbeat");
-                built
-            });
+            let url = match explicit_heartbeat_url {
+                Some(url) => url,
+                None => base_url.join("v2/session/heartbeat").map_err(|source| {
+                    ConfigError::InvalidUrl {
+                        field: "base_url",
+                        value: base_url.to_string(),
+                        source: Box::new(source),
+                    }
+                })?,
+            };
             (timeout, Some(url))
         } else {
             (Duration::from_secs(0), None)
