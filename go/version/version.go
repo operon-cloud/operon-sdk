@@ -2,10 +2,10 @@ package version
 
 import "strings"
 
-var buildVersion = "v1.5.0"
+var buildVersion = "v2.0.0"
 
 // String returns the semantic version of the SDK. Override via ldflags, e.g.:
-// go build -ldflags "-X github.com/operon-cloud/operon-sdk/go/version.buildVersion=v1.0.0".
+// go build -ldflags "-X github.com/operon-cloud/operon-sdk/go/v2/version.buildVersion=v2.0.1".
 func String() string {
 	return strings.TrimSpace(buildVersion)
 }

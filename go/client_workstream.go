@@ -8,8 +8,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/operon-cloud/operon-sdk/go/internal/apierrors"
-	"github.com/operon-cloud/operon-sdk/go/internal/httpx"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/apierrors"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/httpx"
 )
 
 // GetWorkstream returns the workstream associated with the authenticated PAT. The optional workstreamID

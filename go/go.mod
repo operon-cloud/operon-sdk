@@ -1,4 +1,4 @@
-module github.com/operon-cloud/operon-sdk/go
+module github.com/operon-cloud/operon-sdk/go/v2
 
 go 1.25.1
 

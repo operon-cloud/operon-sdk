@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/operon-cloud/operon-sdk/go/internal/apierrors"
-	"github.com/operon-cloud/operon-sdk/go/internal/auth"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/apierrors"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/auth"
 )
 
 // SessionValidationConfig controls how PAT validation requests are issued.

@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/operon-cloud/operon-sdk/go/internal/apierrors"
-	"github.com/operon-cloud/operon-sdk/go/internal/catalog"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/apierrors"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/catalog"
 )
 
 // Interactions returns the cached interaction catalogue. It performs lazy

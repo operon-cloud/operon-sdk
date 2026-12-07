@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/operon-cloud/operon-sdk/go/internal/auth"
-	"github.com/operon-cloud/operon-sdk/go/internal/catalog"
-	"github.com/operon-cloud/operon-sdk/go/internal/signing"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/auth"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/catalog"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/signing"
 )
 
 // HTTPClient captures the subset of http.Client behaviour consumed by the SDK.

@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/operon-cloud/operon-sdk/go/internal/apierrors"
-	"github.com/operon-cloud/operon-sdk/go/internal/httpx"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/apierrors"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/httpx"
 )
 
 // SubmitMovement records a case movement in the credential's workstream by default.

@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/operon-cloud/operon-sdk/go/internal/apierrors"
-	"github.com/operon-cloud/operon-sdk/go/internal/httpx"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/apierrors"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/httpx"
 )
 
 const defaultLeeway = 30 * time.Second

@@ -11,8 +11,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/operon-cloud/operon-sdk/go/internal/apierrors"
-	"github.com/operon-cloud/operon-sdk/go/internal/httpx"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/apierrors"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/httpx"
 )
 
 // SignatureValidationResult captures the response returned by the Operon signature validation endpoint.

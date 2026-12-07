@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	operon "github.com/operon-cloud/operon-sdk/go"
+	operon "github.com/operon-cloud/operon-sdk/go/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

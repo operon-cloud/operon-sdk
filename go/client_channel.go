@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/operon-cloud/operon-sdk/go/internal/apierrors"
-	"github.com/operon-cloud/operon-sdk/go/internal/auth"
-	"github.com/operon-cloud/operon-sdk/go/internal/httpx"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/apierrors"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/auth"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/httpx"
 )
 
 // WorkstreamInteraction represents a detailed interaction record associated with the authenticated workstream.

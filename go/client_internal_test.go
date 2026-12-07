@@ -6,8 +6,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/operon-cloud/operon-sdk/go/internal/auth"
-	"github.com/operon-cloud/operon-sdk/go/internal/catalog"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/auth"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/catalog"
 )
 
 type sequenceAuthProvider struct {

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/operon-cloud/operon-sdk/go/internal/auth"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/auth"
 )
 
 // TokenProvider supplies short-lived bearer tokens for SDK requests.

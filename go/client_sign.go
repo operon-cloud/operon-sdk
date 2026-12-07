@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/operon-cloud/operon-sdk/go/internal/signing"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/signing"
 )
 
 const (

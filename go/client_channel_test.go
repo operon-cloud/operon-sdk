@@ -11,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	operon "github.com/operon-cloud/operon-sdk/go"
+	operon "github.com/operon-cloud/operon-sdk/go/v2"
 )
 
 func TestClientGetWorkstreamInteractionsUsesTokenWorkstream(t *testing.T) {

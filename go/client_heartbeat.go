@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/operon-cloud/operon-sdk/go/internal/apierrors"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/apierrors"
 )
 
 var errHeartbeatUnauthorized = errors.New("session heartbeat unauthorized")

@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/operon-cloud/operon-sdk/go/internal/apierrors"
-	"github.com/operon-cloud/operon-sdk/go/internal/auth"
-	"github.com/operon-cloud/operon-sdk/go/internal/httpx"
-	"github.com/operon-cloud/operon-sdk/go/internal/signing"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/apierrors"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/auth"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/httpx"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/signing"
 )
 
 // ClientAPIConfig describes the base configuration required for PAT-scoped client API calls.

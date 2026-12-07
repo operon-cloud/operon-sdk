@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/operon-cloud/operon-sdk/go/internal/apierrors"
-	"github.com/operon-cloud/operon-sdk/go/internal/httpx"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/apierrors"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/httpx"
 )
 
 // Result represents the structure returned by the signing endpoint.

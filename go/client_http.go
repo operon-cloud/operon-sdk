@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/operon-cloud/operon-sdk/go/internal/httpx"
+	"github.com/operon-cloud/operon-sdk/go/v2/internal/httpx"
 )
 
 func (c *Client) authorizedJSONRequest(ctx context.Context, method, path, token string, payload any) (*http.Response, error) {

@@ -2,6 +2,18 @@
 
 All notable SDK changes are documented in this file.
 
+## Go v2.0.0 - 2026-12-07
+
+- Install with `go get github.com/operon-cloud/operon-sdk/go/v2@v2.0.0`.
+  Update Go imports to include the `/v2` suffix.
+- Use `client.Workstream()` to read configuration and report movements,
+  assignments, and decisions. Open a case with one movement and optional
+  case tags. Later reports can add tags.
+- Report source IDs and event-time names for actors, queues, and assignees,
+  or select saved Operon resources. Receipts expose the platform Case ID
+  when the server supplies it.
+- Follow the Go reporting quickstart alongside the four-tab customer workbook.
+
 ## Go v1.5.0 - 2026-12-04
 
 - Added `SubmitMovement`, `SubmitAssignment`, and `SubmitDecision` for

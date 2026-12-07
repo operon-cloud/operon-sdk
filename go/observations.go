@@ -55,6 +55,7 @@ type ObservationReceipt struct {
 	Status            ObservationStatus `json:"status"`
 	AcceptedAt        time.Time         `json:"acceptedAt"`
 	FailureCode       string            `json:"failureCode,omitempty"`
+	CaseID            string            `json:"caseId,omitempty"` // Operon's platform Case ID, when returned.
 }
 
 // ObservationCapabilities describes the workstream's effective capture and analytics settings.
