@@ -21,6 +21,9 @@ Choose a language for installation instructions and examples.
 | [.NET](dotnet/README.md) | `Operon.Sdk` |
 | [Rust](rust/README.md) | `operon-sdk` |
 
+Install Go through its Go guide. Download the other five SDKs from the
+[v2.0.0 release](https://github.com/operon-cloud/operon-sdk/releases/tag/v2.0.0).
+
 The SDKs run in your server-side application with Operon-issued client
 credentials. For Workstream and credential setup, see the
 [Operon.Cloud Getting Started Guide](https://console.operon.cloud/getting-started-guide).

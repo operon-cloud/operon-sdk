@@ -7,24 +7,28 @@ using the ID your application already has. Requires Python 3.10 or newer.
 
 ## Installation
 
-Install version 2.0.0 from this checkout at the repository root.
+Download `operon_sdk-2.0.0-py3-none-any.whl` from the
+[v2.0.0 release](https://github.com/operon-cloud/operon-sdk/releases/tag/v2.0.0).
+Activate your application's virtual environment, then run this command in
+the download directory.
 
 ```bash
-python -m pip install ./python/operon_sdk
+python -m pip install ./operon_sdk-2.0.0-py3-none-any.whl
 ```
 
 ## Report case activity
 
-In Console, create a Workstream M2M client for your Observation Workstream.
-Enable **Observations**, associate your integration's source DID, and set
+In Console, create a Workstream M2M client for an active Observation Workstream.
+Enable **Observations** under **Allowed APIs**, associate your integration's
+source DID, and enable capture for the event types you plan to report. Set
 `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`. Reuse one `OperonClient`
 across requests. `client.workstream()` uses the Workstream assigned to those
 credentials.
 
-The [customer workbook](https://github.com/operon-cloud/operon-sdk/blob/main/examples/request-review-four-tabs.xlsx) uses the
-same case and event identifiers. The example follows selected rows for
-`REQ-001`. It uses fictional names and adapts the workbook's self-assignment
-into a handoff between two people.
+The examples follow selected rows for `REQ-001` from the
+[customer workbook](https://github.com/operon-cloud/operon-sdk/blob/main/examples/request-review-four-tabs.xlsx). They use
+fictional names and adapt the workbook's self-assignment into a handoff
+between two people.
 
 | Workbook tab | SDK method | What to carry over |
 | --- | --- | --- |
@@ -32,6 +36,10 @@ into a handoff between two people.
 | Movements | `create_case` for the first Movement, then `report_movement` | Destination state and optional reason, each with its code and name. |
 | Assignments | `report_assignment` | Queue and assignee operations, with the destination IDs and optional names for each set. |
 | Decisions | `report_decision` | Decision code and name, plus a reason code and name when supplied. |
+
+A movement needs a state code or saved state ID. An assignment needs at
+least one queue or assignee operation. A decision needs a decision code
+or saved decision type ID.
 
 Every report uses your application's case ID (`case_correlation_id`) and a
 timezone-aware event timestamp (`occurred_at`). Pass the source's
@@ -68,7 +76,7 @@ async def main() -> None:
         )
         print(opening.receipt_id)
 
-        # Maya moves the request into review. This source has no event ID for the movement.
+        # Maya moves the request into review. Leave out its workbook event ID to show how Operon generates one.
         movement = await ws.report_movement(
             Movement(
                 case_correlation_id="REQ-001",
@@ -131,13 +139,16 @@ System's mapped states. Use the IDs from `configuration.resources` or
 assignee, provide either its Operon Resource ID or its external ID, with an
 optional name.
 
-Each report returns a receipt for the submitted event.
-`await ws.get_receipt(receipt.receipt_id)` checks its current status while
-it is available. When returned, `receipt.case_id` contains Operon's platform
-Case ID. After publication you can also resolve your own ID with
+A receipt acknowledges that Operon queued the event for publication.
+`await ws.get_receipt(receipt.receipt_id)` checks its status while it is
+available. Failed receipts include `failure_code`. Receipts can expire after
+publication. When returned, `receipt.case_id` contains Operon's platform case ID. After publication you can also resolve your own ID with
 `await ws.lookup_case_by_correlation_id("REQ-001")`. Use `await ws.list_cases()`
 for recent activity and use a platform ID with `await ws.get_case(case_id)`
 or `await ws.get_case_history(case_id)` for the published case and its history.
+
+The history call returns `CASE_HISTORY_TOO_LARGE` if the history exceeds
+the response limit.
 
 ## Authentication
 
@@ -147,10 +158,7 @@ from a secret manager on the server.
 Create the scoped M2M client as described in
 [Activate and connect](https://console.operon.cloud/getting-started-guide#activate-and-connect).
 
-To submit Observations, configure a Workstream M2M client with a source DID
-and enable **Observations** under **Allowed APIs**. A Participant link is
-optional for Observations. Enable event capture in the Workstream for the
-activity you submit.
+A Participant link is optional for reporting case activity.
 
 ## Client lifecycle
 

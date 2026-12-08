@@ -6,28 +6,29 @@ your application already has.
 
 ## Installation
 
-For local development, reference the 2.0.0 project from a checkout:
+Download `Operon.Sdk.2.0.0.nupkg` from the
+[v2.0.0 release](https://github.com/operon-cloud/operon-sdk/releases/tag/v2.0.0).
+Add the download directory as a NuGet source, then install the package from
+your application's project directory.
 
 ```bash
-dotnet add reference /path/to/operon-sdk/dotnet/Operon.Sdk/Operon.Sdk.csproj
+dotnet nuget add source /path/to/downloads --name operon-sdk-release
+dotnet add package Operon.Sdk --version 2.0.0
 ```
-
-Once 2.0.0 is available on NuGet, install it with
-`dotnet add package Operon.Sdk --version 2.0.0`. The workflow examples require
-a gateway with workflow API v2 enabled.
 
 ## Report case activity
 
-In Console, create a Workstream M2M client for your Observation Workstream.
-Enable **Observations** and associate your integration's source DID. Set
+In Console, create a Workstream M2M client for an active Observation Workstream.
+Enable **Observations** under **Allowed APIs**, associate your integration's
+source DID, and enable capture for the event types you plan to report. Set
 `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET` in your application's environment.
 Reuse one `OperonClient` and access the credential's Workstream through
 `client.Workstream`.
 
-The [customer workbook](https://github.com/operon-cloud/operon-sdk/blob/main/examples/request-review-four-tabs.xlsx)
-and SDK examples use the same case and event identifiers. The examples follow
-selected rows for `REQ-001`, using fictional names and adapting the workbook's
-self-assignment into a handoff between two people.
+The examples follow selected rows for `REQ-001` from the
+[customer workbook](https://github.com/operon-cloud/operon-sdk/blob/main/examples/request-review-four-tabs.xlsx). They use
+fictional names and adapt the workbook's self-assignment into a handoff
+between two people.
 
 | Workbook tab | .NET call | What to carry over |
 | --- | --- | --- |
@@ -35,6 +36,10 @@ self-assignment into a handoff between two people.
 | Movements | `CreateCaseAsync` for the opening row, then `ReportMovementAsync` | Destination state and optional movement reason, each with its code and name. |
 | Assignments | `ReportAssignmentAsync` | Queue and assignee operations, with destination IDs and names for each set. |
 | Decisions | `ReportDecisionAsync` | Decision code and name, plus reason code and name when supplied. |
+
+A movement needs a state code or saved state ID. An assignment needs at
+least one queue or assignee operation. A decision needs a decision code
+or saved decision type ID.
 
 Every report requires your application's case ID (`CaseCorrelationId`) and
 event timestamp (`OccurredAt`). These correspond to `case_id` and `timestamp`
@@ -92,8 +97,9 @@ the case or an item within it.
 
 #### Movement
 
-Maya Patel moves the request into review. The source in this example has
-no event ID for the movement.
+Maya Patel moves the request into review. The workbook provides
+`REQ-001-0005` for this movement. The example leaves it out to show how
+Operon generates an event ID.
 
 ```csharp
 var movement = await workstream.ReportMovementAsync(new Movement
@@ -186,6 +192,9 @@ Use `LookupCaseByCorrelationIdAsync("REQ-001")` to find the published Case
 by your source ID, or `GetCaseAsync(caseId)` when you have the platform ID.
 `ListCasesAsync` returns up to ten Cases ordered by latest activity.
 Pass the platform ID to `GetCaseHistoryAsync` to read the full event history.
+
+The history call returns `CASE_HISTORY_TOO_LARGE` if the history exceeds
+the response limit.
 
 ## Authentication and lifecycle
 

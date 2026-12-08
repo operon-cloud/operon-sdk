@@ -19,16 +19,17 @@ Go records this revision as a pseudo-version in `go.mod`. The original
 
 ## Report case activity
 
-In Console, create a Workstream M2M client for your Observation Workstream.
-Enable **Observations** and associate your integration's source DID. Set
+In Console, create a Workstream M2M client for an active Observation Workstream.
+Enable **Observations** under **Allowed APIs**, associate your integration's
+source DID, and enable capture for the event types you plan to report. Set
 `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET` in your application's environment.
 Reuse the resulting `Client` across requests. `client.Workstream()` uses the
 Workstream assigned to those credentials.
 
-The [customer workbook](../examples/request-review-four-tabs.xlsx) and the
-SDK use the same case and event identifiers. The examples below follow
-selected rows for `REQ-001`. They use fictional names and adapt the workbook’s
-self-assignment into a handoff between two people.
+The examples follow selected rows for `REQ-001` from the
+[customer workbook](../examples/request-review-four-tabs.xlsx). They use
+fictional names and adapt the workbook's self-assignment into a handoff
+between two people.
 
 | Workbook tab | Go call | What to carry over |
 | --- | --- | --- |
@@ -37,8 +38,13 @@ self-assignment into a handoff between two people.
 | Assignments | `ReportAssignment` | Queue and assignee operations, with the destination IDs and names for each set. |
 | Decisions | `ReportDecision` | Decision code and name, plus reason code and name when supplied. |
 
-On all three event tabs, pass `case_id` as `CaseCorrelationID` and
-`timestamp` as `OccurredAt`. If your source has an `event_id`, pass it as
+A movement needs a state code or saved state ID. An assignment needs at
+least one queue or assignee operation. A decision needs a decision code
+or saved decision type ID.
+
+Every report requires your application's case ID (`CaseCorrelationID`) and
+event timestamp (`OccurredAt`). These correspond to `case_id` and `timestamp`
+on all three event tabs. If your source has an `event_id`, pass it as
 `EventCorrelationID`. Otherwise, leave the field unset. Operon generates an ID
 and returns it in `receipt.SourceEventID`. Submitting again without an event ID
 generates another ID, even for the same case and timestamp.
@@ -109,21 +115,23 @@ the opening example.
 
 #### Movement
 
-Maya Patel moves the request into review. Use `ReportMovement` to record
-which state it entered and when.
+Maya Patel moves the request into review. The workbook provides
+`REQ-001-0005` for this movement. The example leaves it out to show how
+Operon generates an event ID.
 
 ```go
-if _, err := ws.ReportMovement(ctx, operon.Movement{
-	EventCorrelationID: "REQ-001-0005",
-	CaseCorrelationID:  "REQ-001",
-	OccurredAt:         time.Date(2026, time.November, 27, 13, 53, 17, 352552827, time.UTC),
-	ActorExternalID:    "sandbox-requester",
-	ActorName:          "Maya Patel",
-	StateCode:          "IN_REVIEW",
-	StateName:          "In Review",
-}); err != nil {
+movementReceipt, err := ws.ReportMovement(ctx, operon.Movement{
+	CaseCorrelationID: "REQ-001",
+	OccurredAt:        time.Date(2026, time.November, 27, 13, 53, 17, 352552827, time.UTC),
+	ActorExternalID:   "sandbox-requester",
+	ActorName:         "Maya Patel",
+	StateCode:         "IN_REVIEW",
+	StateName:         "In Review",
+})
+if err != nil {
 	panic(err)
 }
+fmt.Println(movementReceipt.SourceEventID)
 ```
 
 #### Assignment
@@ -158,6 +166,7 @@ name recorded at the time.
 
 Elena Ruiz approves the request. Use `ReportDecision` to record her decision.
 The reason fields are blank in the workbook, so the example omits them.
+Set `ChildID` when the decision applies to one item within the case.
 
 ```go
 if _, err := ws.ReportDecision(ctx, operon.Decision{
@@ -182,7 +191,7 @@ it. For example, if a new decision identifies an expedited request, call
 and `ReportAssignment` accept the same optional arguments. To send an
 existing slice, pass `tags...`. Omitting tags leaves the Case's tags as they are.
 
-### Read configuration and receipts
+### Read configuration, receipts, and cases
 
 Call `ws.GetConfiguration(ctx)` for the Workstream's capture settings and
 its states, systems, movement reasons, decision types, decision reasons,
@@ -195,11 +204,16 @@ name works with either ID. When sending your own IDs, you can skip the
 directory lookup.
 
 Each report returns a receipt. Acceptance means the event is queued for
-publication. Call `ws.GetReceipt(ctx, receiptID)` to check its status while
+publication. Call `ws.GetReceipt(ctx, receipt.ReceiptID)` to check its status while
 publication is pending. If processing fails, the receipt includes a failure
 code. When Operon includes its platform Case ID, read it from `receipt.CaseID`.
 This field is empty when omitted. `receipt.CaseCorrelationID` carries your
 application's case ID. After successful publication, the receipt can expire.
+To look up the published case, use `ws.LookupCaseByCorrelationID(ctx, "REQ-001")`
+with your application's ID or `ws.GetCase(ctx, receipt.CaseID)` when you have
+Operon's ID. Use `ws.ListCases(ctx)` for recent cases and
+`ws.GetCaseHistory(ctx, caseID)` for event history. The history call returns
+`CASE_HISTORY_TOO_LARGE` if the history exceeds the response limit.
 
 ## Authentication
 

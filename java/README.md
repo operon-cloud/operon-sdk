@@ -6,10 +6,17 @@ application's case ID.
 
 ## Installation
 
-Use Java 17 or later. To build and install version 2.0.0 locally, run
-`mvn clean install` from the `java/` directory of this checkout. The build
-installs the SDK in your local Maven repository. Use these coordinates in
-your application.
+Use Java 17 or later. Download `operon-sdk-2.0.0.jar` and
+`operon-sdk-2.0.0.pom` from the
+[v2.0.0 release](https://github.com/operon-cloud/operon-sdk/releases/tag/v2.0.0).
+Run this command in the download directory to install both files in your
+local Maven repository.
+
+```bash
+mvn install:install-file -Dfile=operon-sdk-2.0.0.jar -DpomFile=operon-sdk-2.0.0.pom
+```
+
+Add the dependency to your application's `pom.xml`.
 
 ```xml
 <dependency>
@@ -24,16 +31,17 @@ For Gradle, resolve the local build with `mavenLocal()` and use
 
 ## Report case activity
 
-In Console, create a Workstream M2M client for your Observation Workstream.
+In Console, create a Workstream M2M client for an active Observation Workstream.
 Enable **Observations** under **Allowed APIs** and associate your integration's
-source DID. Set `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET` in your
+source DID. Enable capture for the event types you plan to report. Set
+`OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET` in your
 application's environment. `client.workstream()` uses the Workstream assigned
 to those credentials.
 
-The [customer workbook](../examples/request-review-four-tabs.xlsx) and the
-SDK use the same case and event identifiers. The examples follow selected
-rows for `REQ-001` and adapt the workbook's self-assignment into a handoff
-between two fictional people.
+The examples follow selected rows for `REQ-001` from the
+[customer workbook](../examples/request-review-four-tabs.xlsx). They use
+fictional names and adapt the workbook's self-assignment into a handoff
+between two people.
 
 | Workbook tab | Java call | What to carry over |
 | --- | --- | --- |
@@ -41,6 +49,10 @@ between two fictional people.
 | Movements | `createCase` for the opening row, then `reportMovement` | Destination state and optional movement reason, each with its code and name. |
 | Assignments | `reportAssignment` | Queue and assignee operations, with the destination IDs and names for each set. |
 | Decisions | `reportDecision` | Decision code and name, plus reason code and name when supplied. |
+
+A movement needs a state code or saved state ID. An assignment needs at
+least one queue or assignee operation. A decision needs a decision code
+or saved decision type ID.
 
 Every report builder takes a Case correlation ID and an event timestamp.
 These correspond to `case_id` and `timestamp` on all three event tabs. If
@@ -197,6 +209,9 @@ Call `ws.lookupCaseByCorrelationId("REQ-001")` to find the published Case
 using your application's ID. Use `ws.getCase(caseId)` when you have
 Operon's platform ID, `ws.listCases()` for the most recently active Cases,
 and `ws.getCaseHistory(caseId)` for the ordered event history.
+
+The history call returns `CASE_HISTORY_TOO_LARGE` if the history exceeds
+the response limit.
 
 ## Authentication and client lifecycle
 

@@ -6,30 +6,30 @@ your application already has.
 
 ## Installation
 
-For local development, add the 2.0.0 crate as a path dependency. Adjust the
-path to your checkout:
+Download `operon-sdk-2.0.0.crate` from the
+[v2.0.0 release](https://github.com/operon-cloud/operon-sdk/releases/tag/v2.0.0).
+Extract it beside your application with `tar xf operon-sdk-2.0.0.crate`,
+then use the extracted directory as a Cargo path dependency.
 
 ```toml
 [dependencies]
-operon-sdk = { path = "../operon-sdk/rust/operon-sdk" }
+operon-sdk = { path = "../operon-sdk-2.0.0" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-Once 2.0.0 is available on crates.io, use `operon-sdk = "2.0.0"`. The workflow
-examples require a gateway with workflow API v2 enabled.
-
 ## Report case activity
 
-In Console, create a Workstream M2M client for your Observation Workstream.
-Enable **Observations** and associate your integration's source DID. Set
+In Console, create a Workstream M2M client for an active Observation Workstream.
+Enable **Observations** under **Allowed APIs**, associate your integration's
+source DID, and enable capture for the event types you plan to report. Set
 `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET` in your application's environment.
 Reuse one `OperonClient` and access the credential's Workstream through
 `client.workstream()`.
 
-The [customer workbook](https://github.com/operon-cloud/operon-sdk/blob/main/examples/request-review-four-tabs.xlsx)
-and SDK examples use the same case and event identifiers. The examples follow
-selected rows for `REQ-001`, using fictional names and adapting the workbook's
-self-assignment into a handoff between two people.
+The examples follow selected rows for `REQ-001` from the
+[customer workbook](https://github.com/operon-cloud/operon-sdk/blob/main/examples/request-review-four-tabs.xlsx). They use
+fictional names and adapt the workbook's self-assignment into a handoff
+between two people.
 
 | Workbook tab | Rust call | What to carry over |
 | --- | --- | --- |
@@ -37,6 +37,10 @@ self-assignment into a handoff between two people.
 | Movements | `create_case` for the opening row, then `report_movement` | Destination state and optional movement reason, each with its code and name. |
 | Assignments | `report_assignment` | Queue and assignee operations, with destination IDs and names for each set. |
 | Decisions | `report_decision` | Decision code and name, plus reason code and name when supplied. |
+
+A movement needs a state code or saved state ID. An assignment needs at
+least one queue or assignee operation. A decision needs a decision code
+or saved decision type ID.
 
 Every report requires your application's case ID (`case_correlation_id`) and
 event timestamp (`occurred_at`). These correspond to `case_id` and `timestamp`
@@ -105,8 +109,9 @@ assignee. A decision records an outcome for the case or an item within it.
 
 #### Movement
 
-Maya Patel moves the request into review. The source in this example has no
-event ID for the movement.
+Maya Patel moves the request into review. The workbook provides
+`REQ-001-0005` for this movement. The example leaves it out to show how
+Operon generates an event ID.
 
 ```rust
 let movement = workstream.report_movement(
@@ -219,6 +224,9 @@ your source ID, or `get_case(case_id)` when you have the platform ID.
 `list_cases()` returns up to ten Cases ordered by latest activity.
 Pass the platform ID to `get_case_history(case_id)` to read the full event
 history.
+
+The history call returns `CASE_HISTORY_TOO_LARGE` if the history exceeds
+the response limit.
 
 ## Authentication and lifecycle
 

@@ -7,27 +7,27 @@ application already has. Requires Node.js 20 or newer.
 
 ## Installation
 
-Build version 2.0.0 from this checkout, then install it from your application's
-directory.
+Download `operoncloud-operon-sdk-2.0.0.tgz` from the
+[v2.0.0 release](https://github.com/operon-cloud/operon-sdk/releases/tag/v2.0.0).
+Run this command in your application, with the archive in that directory.
 
 ```bash
-npm ci --prefix /path/to/operon-sdk/node
-npm run build --prefix /path/to/operon-sdk/node
-npm install /path/to/operon-sdk/node
+npm install ./operoncloud-operon-sdk-2.0.0.tgz
 ```
 
 ## Report case activity
 
-In Console, create a Workstream M2M client for your Observation Workstream.
-Enable **Observations**, associate your integration's source DID, and set
+In Console, create a Workstream M2M client for an active Observation Workstream.
+Enable **Observations** under **Allowed APIs**, associate your integration's
+source DID, and enable capture for the event types you plan to report. Set
 `OPERON_CLIENT_ID` and `OPERON_CLIENT_SECRET`. Reuse one `OperonClient`
 across requests. `client.workstream()` uses the Workstream assigned to those
 credentials.
 
-The [customer workbook](https://github.com/operon-cloud/operon-sdk/blob/main/examples/request-review-four-tabs.xlsx) uses the
-same case and event identifiers. The example follows selected rows for
-`REQ-001`. It uses fictional names and adapts the workbook's self-assignment
-into a handoff between two people.
+The examples follow selected rows for `REQ-001` from the
+[customer workbook](https://github.com/operon-cloud/operon-sdk/blob/main/examples/request-review-four-tabs.xlsx). They use
+fictional names and adapt the workbook's self-assignment into a handoff
+between two people.
 
 | Workbook tab | SDK method | What to carry over |
 | --- | --- | --- |
@@ -35,6 +35,10 @@ into a handoff between two people.
 | Movements | `createCase` for the first Movement, then `reportMovement` | Destination state and optional reason, each with its code and name. |
 | Assignments | `reportAssignment` | Queue and assignee operations, with the destination IDs and optional names for each set. |
 | Decisions | `reportDecision` | Decision code and name, plus a reason code and name when supplied. |
+
+A movement needs a state code or saved state ID. An assignment needs at
+least one queue or assignee operation. A decision needs a decision code
+or saved decision type ID.
 
 Every report uses your application's case ID (`caseCorrelationId`) and event
 timestamp (`occurredAt`). Pass the source's `event_id` as `eventCorrelationId`
@@ -67,7 +71,7 @@ try {
   }, ['lineOfBusiness:Services', 'customerCategory:Enterprise']);
   console.log(opening.receiptId);
 
-  // Maya moves the request into review. This source has no event ID for the movement.
+  // Maya moves the request into review. Leave out its workbook event ID to show how Operon generates one.
   const movement = await ws.reportMovement({
     caseCorrelationId: 'REQ-001',
     occurredAt: '2026-11-27T13:53:17.352552827Z',
@@ -123,13 +127,17 @@ mapped states. Use the IDs from `configuration.resources` or
 `ws.listResources()` for saved resources. For each actor, queue, or assignee,
 provide either its Operon Resource ID or its external ID, with an optional name.
 
-Each report returns a receipt for the submitted event.
-`ws.getReceipt(receipt.receiptId)` checks its current status while it is
-available. When returned, `receipt.caseId` contains Operon's platform Case ID.
+A receipt acknowledges that Operon queued the event for publication.
+`ws.getReceipt(receipt.receiptId)` checks its status while it is available.
+Failed receipts include `failureCode`. Receipts can expire after publication.
+When returned, `receipt.caseId` contains Operon's platform case ID.
 After publication, you can also resolve your own ID with
 `ws.lookupCaseByCorrelationId('REQ-001')`. Use `ws.listCases()` for recent
 activity and use a platform ID with `ws.getCase(caseId)` or
 `ws.getCaseHistory(caseId)` for the published case and its history.
+
+The history call returns `CASE_HISTORY_TOO_LARGE` if the history exceeds
+the response limit.
 
 ## Authentication
 
